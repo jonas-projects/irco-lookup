@@ -4,6 +4,8 @@ boto3
 flask
 waitress
 tzdata
+# HealthTrio coverage checks (localapp/healthtrio.py): drives the signed-in Google Chrome window; no browser download needed
+playwright
 # OHP check (localapp/ohpcheck.py): the member-id workbook in and out
 openpyxl
 # Table from image: PDF pages to images, image maths, and Windows' built-in OCR
