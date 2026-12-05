@@ -375,7 +375,9 @@ def plan_booking(row: dict, initials: str, today: date | None = None) -> dict:
         subject = " | ".join([f"{clinic.cost_code} | {clinic.name}"] + tail)
 
     name_first, name_last = (cov.get("first") or first, cov.get("last") or last) if kind == "COA" else (first, last)
-    description = f"Patient: {name_first} {name_last}" + (f", {phone}" if phone else "") + (f"\nProvider: {provider}" if provider else "")
+    # The description is shared outside the team, so it names nobody: the patient's name, birth date and MRN go in the
+    # form's Consumer only, and the family's number appears as a bare "Family Contact:" line for the reminder call.
+    description = "\n".join(l for l in [f"Provider: {provider}" if provider else "", f"Family Contact: {phone}" if phone else ""] if l)
     plain = sign or language in PLAIN_SERVICE_LANGUAGES or (language in PLAIN_IF_FEMALE and gender.startswith("Female"))
 
     query: dict[str, object] = {}
