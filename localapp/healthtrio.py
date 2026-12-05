@@ -203,17 +203,18 @@ def row_dates(row: dict) -> tuple[date | None, date | None]:
     return (d(found[0]) if found else None, d(found[1]) if len(found) > 1 else None)
 
 
-def covering(found: list[dict], asof: date) -> dict | None:
-    """Of several plans for one member, the non-dental one whose effective dates include the date (an expired
-    BRG row beside a current Medicaid row must not win); None when none does."""
+def covering(found: list[dict], asof: date, dental: bool = False) -> dict | None:
+    """Of several plans for one member, the one (dental or not, as asked) whose effective dates include the date:
+    an expired row beside a current one must not win. Among several, pick() decides; None when none covers it."""
     rows = []
     for r in found:
-        if "dental" in (r.get("href") or "").lower() or "dental" in " ".join(r.get("cells") or []).lower():
+        is_dental = "dental" in (r.get("href") or "").lower() or "dental" in " ".join(r.get("cells") or []).lower()
+        if is_dental != dental:
             continue
         start, end = row_dates(r)
         if start and start <= asof and (end is None or end >= asof):
             rows.append(r)
-    return pick(rows, False) or (rows[0] if rows else None)
+    return pick(rows, dental) or (rows[0] if rows else None)
 
 
 def looks_signed_out(page: Page, url: str) -> bool:
@@ -458,13 +459,15 @@ class HealthTrio:
     def _lookup(self, member_id: str, asof: date, last_name: str, dob: date | None, dental: bool) -> dict:
         tab = self._tab()
         how, chosen = "", None
+        def choose(found):   # the plan whose dates cover the day first; else as the Katalon script chose
+            return covering(found, asof, dental) or pick(found, dental)
         if member_id and re.fullmatch(r"[A-Za-z0-9]{6,12}", member_id):
-            chosen, how = pick(self._search(tab, True, member_id, asof, None), dental), "member ID"
+            chosen, how = choose(self._search(tab, True, member_id, asof, None)), "member ID"
         tried: list[str] = []
         if not chosen and last_name and dob:
             for variant in name_variants(last_name):   # as typed, then the spellings HealthTrio may hold instead
                 tried.append(variant)
-                chosen = pick(self._search(tab, False, variant, asof, dob), dental)
+                chosen = choose(self._search(tab, False, variant, asof, dob))
                 if chosen:
                     how = "last name and birth date" + (f" (as {variant!r})" if variant != last_name.strip() else "")
                     break
