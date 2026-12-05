@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}{{ day.strftime('%a') }} {{ day.strftime('%b') }} {{ day.day }} – Day view – IRCO lookup{% endblock %}
+{% block wrap %}wide{% endblock %}
+{% block hero %}
+<section class="hero day-hero">
+  <div class="wrap wide">
+    <p class="eyebrow">Day view{% if day == today %} · Today{% endif %}</p>
+    <h1>{{ day.strftime('%A') }}, {{ day.strftime('%B') }} {{ day.day }}<span class="accent">{% if day.year != today.year %}, {{ day.year }}{% endif %}</span></h1>
+    <div class="day-nav">
+      <a class="btn ghost small" href="{{ url_for('day_view', **day_args(date=prev.isoformat())) }}">← {{ prev.strftime('%a') }}</a>
+      {% if day != today %}<a class="btn ghost small" href="{{ url_for('day_view', **day_args(date='')) }}">Today</a>{% endif %}
+      <a class="btn ghost small" href="{{ url_for('day_view', **day_args(date=next.isoformat())) }}">{{ next.strftime('%a') }} →</a>
+      <form method="get" class="day-pick">
+        {% for k, v in day_args(date='').items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+        <input type="date" name="date" value="{{ day.isoformat() }}" aria-label="Pick a date">
+        <button class="btn small" type="submit">Go</button>
+      </form>
+    </div>
+  </div>
+</section>
+{% endblock %}
+{% block content %}
+<nav class="stats" aria-label="Filter by status">
+  {% for key in ['needs', 'covered', 'flagged', 'canceled', 'archived', 'all'] %}
+  <a class="stat stat-{{ key }} {{ 'on' if show == key }}" href="{{ url_for('day_view', **day_args(show=key if show != key else '')) }}">
+    <span class="stat-n">{{ counts[key] }}</span><span class="stat-label">{{ SHOW[key][0] }}</span>
+  </a>
+  {% endfor %}
+</nav>
+
+<form method="get" class="filters">
+  <input type="hidden" name="date" value="{{ day.isoformat() }}">
+  {% if show != 'active' %}<input type="hidden" name="show" value="{{ show }}">{% endif %}
+  <input type="search" name="q" value="{{ q }}" placeholder="Search subject, account, place, interpreter…" aria-label="Search this day">
+  <select name="lang" aria-label="Language">
+    <option value="">All languages</option>
+    {% for o in options.lang %}<option {{ 'selected' if o == lang }}>{{ o }}</option>{% endfor %}
+  </select>
+  <select name="type" aria-label="Type">
+    <option value="">All types</option>
+    {% for o in options.type %}<option {{ 'selected' if o == typ }}>{{ o }}</option>{% endfor %}
+  </select>
+  <select name="account" aria-label="Account">
+    <option value="">All accounts</option>
+    {% for o in options.account %}<option {{ 'selected' if o == account }}>{{ o }}</option>{% endfor %}
+  </select>
+  <button class="btn" type="submit">Filter</button>
+  {% if filtered or show != 'active' %}<a class="btn ghost" href="{{ url_for('day_view', date=day.isoformat()) }}">Clear</a>{% endif %}
+</form>
+
+<p class="count muted">
+  Showing {{ shown }} of {{ total }} booking{{ '' if total == 1 else 's' }}
+  {%- if show == 'active' %} (canceled and archived hidden){% else %} · {{ SHOW[show][0] | lower }}{% endif %}.
+  {% if duplicates %}<strong class="dup-count">{{ duplicates }} with a likely duplicate.</strong>{% endif %}
+  {% if warned %}<strong class="warn-count">{{ warned }} with a warning.</strong>{% endif %}
+  Times are Pacific.
+</p>
+
+{% if hours %}
+<div class="agenda">
+  {% for label, items in hours %}
+  <section class="hour">
+    <h2 class="hour-label">{{ label }}</h2>
+    <ul class="bookings">
+      {% for x in items %}
+      <li class="booking g-{{ x.group }}{% if x.flags and x.flags[0].kind == 'dup' %} has-dup{% endif %}" id="b-{{ x.number }}">
+        <div class="b-time">
+          <strong>{{ x.time }}</strong>
+          {% if x.end_time %}<span>{{ x.end_time }}</span>{% endif %}
+          {% if x.length %}<span class="muted">{{ x.length }}</span>{% endif %}
+        </div>
+        <div class="b-main">
+          <p class="b-subject">{{ x.subject or ('Appointment ' ~ x.number) }}</p>
+          <p class="b-meta">{{ [x.language, x.type, x.appointment_type] | select | join(' · ') }}</p>
+          <p class="b-meta">{{ [x.account, x.where] | select | join(' · ') }}</p>
+          <p class="b-people">
+            {% for name, status in x.assigned %}<span class="pill person-pill" title="{{ status }}">{{ name }}{% if status and status != 'Confirmed' %} · {{ status }}{% endif %}</span>{% endfor %}
+            {% if not x.assigned and x.group == 'needs' %}<span class="pill bad">No interpreter yet</span>{% endif %}
+          </p>
+          {% if x.flags or x.issues %}
+          <p class="b-flags">
+            {% for i in x.issues %}<span class="pill flag-{{ i.level }}">{{ i.text }}</span>{% endfor %}
+            {% for f in x.flags %}
+            <a class="pill flag-{{ f.kind }}" href="{{ f.href }}" title="Booking {{ f.number }}">
+              {%- if f.kind == 'dup' %}Possible duplicate · {{ f.person }} also at {{ f.time }}{% if not f.same_language %} (other language){% endif %}
+              {%- elif f.kind == 'team' %}Team booking · with {{ f.number }} at {{ f.time }}
+              {%- else %}{{ f.person }} is also booked at {{ f.time }}{% endif -%}
+            </a>
+            {% endfor %}
+          </p>
+          {% endif %}
+        </div>
+        <div class="b-side">
+          <span class="pill status-pill">{{ x.status }}</span>
+          <span class="links">
+            <a class="btn ghost small" href="{{ url_for('lookup', n=x.number) }}">Details</a>
+            <a class="btn small" href="{{ x.boostlingo_url }}" target="_blank" rel="noopener noreferrer">Boostlingo</a>
+          </span>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</div>
+{% else %}
+<div class="card empty">
+  <h2>{{ 'Nothing matches' if filtered or show != 'active' else 'No bookings' }}</h2>
+  <p class="muted">{{ 'Try clearing the filters.' if filtered or show != 'active' else 'There are no active bookings on this day.' }}</p>
+</div>
+{% endif %}
+{% endblock %}

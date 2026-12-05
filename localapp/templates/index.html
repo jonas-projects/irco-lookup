@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block hero %}
+<section class="hero">
+  <div class="wrap">
+    <h1>Look up in <span class="accent">Boostlingo</span></h1>
+    <p class="lead">An appointment number (or a whole “1234567890123 - Created” subject), a requester's email address, a person's name, or a street address. Details come straight from Boostlingo and aren't saved.</p>
+    <form class="search" method="get" action="{{ url_for('lookup') }}" role="search">
+      <input type="search" name="n" value="{{ number or '' }}" placeholder="Number, email address or name" aria-label="Appointment number, email address or name" autofocus>
+      <button class="btn" type="submit">Look up</button>
+    </form>
+  </div>
+</section>
+{% endblock %}
+{% block content %}
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<div class="grid">
+<section class="card pad">
+  <h2>Gmail button</h2>
+  <ol class="steps">
+    <li>Show your bookmarks bar: <strong>Ctrl+Shift+B</strong>.</li>
+    <li>Drag these onto the bookmarks bar:
+      <a class="btn small bookmarklet" href="{{ bookmarklet }}" draggable="true">IRCO lookup</a>
+      <a class="btn ghost small bookmarklet" href="{{ test_bookmarklet }}" draggable="true">IRCO test</a></li>
+    <li>In Gmail, open any email and click <strong>IRCO lookup</strong>.</li>
+  </ol>
+  <p class="small muted">Also drag <a class="btn small bookmarklet" href="{{ copy_bookmarklet }}" draggable="true">IRCO copy email</a> to the bar: on an open email it copies the subject, sender, recipients, date and message text to the clipboard, labelled, to paste into Claude Code for the <strong>interpreter-request-intake</strong> skill, which prefills a New appointment from it.</p>
+  <p class="small muted">On a “… - Created” email it opens that appointment. On any other email it looks up who sent it: their account, their requester profile and their recent appointments (to open or clone), checking other addresses in the conversation too. Select text first (a number, email address or name) to look that up instead.</p>
+  <details class="small">
+    <summary>Not working? Troubleshoot</summary>
+    <ol class="steps">
+      <li>Go to <strong>example.com</strong> and click <strong>IRCO test</strong>. No message? Your browser (or IRCO's settings) blocks bookmark buttons everywhere.</li>
+      <li>Now click <strong>IRCO test</strong> in Gmail. A message on example.com but not in Gmail means Gmail is blocking them.</li>
+      <li>If the test works in Gmail but <strong>IRCO lookup</strong> doesn't, press <strong>F12</strong>, open the <strong>Console</strong> tab, click IRCO lookup again and note any red message.</li>
+      <li>Check the bookmark's URL starts with <code>javascript:</code> (right-click it → Edit). Some browsers drop it when you drag; paste it from the box below instead.</li>
+    </ol>
+    <p class="muted">To make the button by hand: right-click the bookmarks bar → <strong>Add page…</strong>, name it <strong>IRCO lookup</strong>, and paste this as the URL:</p>
+    <textarea class="code-box" readonly rows="5" aria-label="Bookmark code">{{ bookmarklet }}</textarea>
+  </details>
+</section>
+<section class="card pad">
+  <h2>Address-bar shortcut</h2>
+  <p class="muted">Works even where bookmark buttons are blocked. Set it up once:</p>
+  <ol class="steps">
+    <li><strong>Chrome:</strong> Settings → Search engine → Manage search engines and site search → <em>Site search</em> → <strong>Add</strong>.
+      <strong>Edge:</strong> Settings → Privacy, search, and services → Address bar and search → Manage search engines → <strong>Add</strong>.</li>
+    <li>Name <strong>IRCO lookup</strong>, shortcut <strong>irco</strong>, and this URL:
+      <input class="code-box" type="text" readonly value="{{ search_url }}" aria-label="Shortcut URL"></li>
+  </ol>
+  <p class="muted">Then copy the number (or the whole subject), press <strong>Ctrl+L</strong>, type <strong>irco</strong>, a space, <strong>Ctrl+V</strong> and <strong>Enter</strong>.</p>
+</section>
+</div>
+{% endblock %}

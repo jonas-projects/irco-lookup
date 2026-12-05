@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}Who sent this? – IRCO lookup{% endblock %}
+{% macro appointment_list(items, show_requester=False) %}
+<ul class="list">
+  {% for x in items %}
+  <li class="row appt">
+    <span class="main">
+      <span class="who"><span>{{ x.when }}{% if x.time %} · {{ x.time }}{% endif %}{% if x.length %} · {{ x.length }}{% endif %}</span>{% if x.status %}<span class="pill">{{ x.status }}</span>{% endif %}</span>
+      {% if x.subject %}<span class="subject title-line">{{ x.subject }}</span>{% endif %}
+      <span class="subject strong">{{ [x.language, x.type, x.appointment_type, x.interpreters] | select | join(' · ') }}</span>
+      <span class="subject">{{ x.where }}{% if x.requester and show_requester %} · {{ x.requester }}{% endif %}</span>
+    </span>
+    <span class="links">
+      <a class="btn ghost small" href="{{ url_for('lookup', n=x.number) }}">Details</a>
+      <a class="btn small" href="{{ x.boostlingo_url }}" target="_blank" rel="noopener noreferrer" title="Opens the appointment; Clone is in its menu">Boostlingo</a>
+    </span>
+  </li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+{% block hero %}
+<section class="hero">
+  <div class="wrap">
+    <p class="eyebrow">{{ 'Contact search' if q and not sender else 'Who sent this?' }}</p>
+    <h1>{% if name %}{{ name }}{% elif sender %}{{ sender }}{% else %}“{{ q }}”{% endif %}</h1>
+    <p class="lead">
+      {% if sender and name %}{{ sender }}{% endif %}
+      {% if emails | length > (1 if sender else 0) %}<span class="muted small">Also checked: {{ (emails[1:] if sender else emails) | join(', ') }}</span>{% endif %}
+    </p>
+    <form class="search" method="get" action="{{ url_for('lookup') }}" role="search">
+      <input type="search" name="n" placeholder="Another number, email address or name" aria-label="Look up something else">
+      <button class="btn" type="submit">Look up</button>
+    </form>
+  </div>
+</section>
+{% endblock %}
+{% block content %}
+{% for m in matches %}
+<section class="card pad match">
+  <h2>{{ m.email }}</h2>
+  <dl class="facts">
+    {% for p in m.people %}
+    <dt>Requester</dt><dd><strong>{{ p.name or m.email }}</strong>{% if p.phone %} · {{ p.phone }}{% endif %}{% if p.disabled %} <span class="pill bad">disabled</span>{% endif %}</dd>
+    <dt>Account</dt><dd><strong>{{ p.account }}</strong></dd>
+    {% endfor %}
+  </dl>
+  {% if m.accounts %}
+  <details class="small">
+    <summary>Account details</summary>
+    <dl class="facts">
+      {% for a in m.accounts %}
+      <dt>Account</dt><dd>{{ a.name }}{% if a.status %} · {{ a.status }}{% endif %}{% if a.users %} · {{ a.users }} users{% endif %}</dd>
+      {% if a.address %}<dt>Address</dt><dd>{{ a.address }}</dd>{% endif %}
+      {% endfor %}
+    </dl>
+  </details>
+  {% endif %}
+  <h3>{{ 'Recent appointments' if m.appointments else 'No appointments yet' }}</h3>
+  {{ appointment_list(m.appointments) }}
+  {% if m.more %}<p class="small muted">And {{ m.more }} older. Search Boostlingo for {{ m.email }} to see them all.</p>{% endif %}
+</section>
+{% endfor %}
+
+{% if contacts %}
+<section class="card pad match">
+  <h2>{{ 'Contact' if contacts | length == 1 else contacts | length ~ ' contacts' }} named “{{ q or name }}”</h2>
+  <div class="people-list">
+    {% for p in contacts %}
+    <details class="person" {{ 'open' if contacts | length == 1 }}>
+      <summary class="row">
+        <span class="main">
+          <span class="who"><span>{{ p.name }}</span><span class="when">{{ p.count }} appointment{{ '' if p.count == 1 else 's' }}</span></span>
+          <span class="subject">{{ p.account }}{% if p.email %} · {{ p.email }}{% endif %}</span>
+        </span>
+        <span class="chevron" aria-hidden="true">›</span>
+      </summary>
+      <div class="person-body">
+        <dl class="facts">
+          <dt>Name</dt><dd><strong>{{ p.name }}</strong>
+            {% if p.disabled %} <span class="pill bad">disabled</span>{% endif %}
+            {% if p.invited_only %} <span class="pill">invited, not yet signed up</span>{% endif %}
+            {% if p.admin %} <span class="pill">account admin</span>{% endif %}</dd>
+          <dt>Account</dt><dd>{{ p.account }}</dd>
+          {% if p.email %}<dt>Email</dt><dd>{{ p.email }}</dd>{% endif %}
+          {% if p.phone %}<dt>Phone</dt><dd>{{ p.phone }}</dd>{% endif %}
+          {% if p.contact and p.contact != p.phone %}<dt>Contact</dt><dd>{{ p.contact }}</dd>{% endif %}
+        </dl>
+        {% if p.email %}<p class="small"><a href="{{ url_for('find', **{'from': p.email}) }}">Open as “Who sent this?”</a></p>{% endif %}
+        <h3>{{ 'Recent appointments' if p.appointments else 'No appointments yet' }}</h3>
+        {{ appointment_list(p.appointments) }}
+        {% if p.more %}<p class="small muted">And {{ p.more }} older.</p>{% endif %}
+      </div>
+    </details>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% for o in others %}
+<section class="card pad match">
+  <h2>{{ o.label }}</h2>
+  {% if not matches and emails and loop.first %}<p class="muted">No exact match for this email address, so here are close ones.</p>
+  {% elif not matches and loop.first %}<p class="muted">No contact with exactly that name, so here are close ones.</p>{% endif %}
+  {% if o.accounts %}<p><span class="muted">Accounts:</span> {{ o.accounts | join(' · ') }}</p>{% endif %}
+  {% if o.people %}
+  <p class="small muted">Click a person to see their past appointments.</p>
+  <div class="people-list">
+    {% for p in o.people %}
+    <details class="person">
+      <summary class="row">
+        <span class="main">
+          <span class="who"><span>{{ p.name }}</span><span class="when">{{ p.count }} appointment{{ '' if p.count == 1 else 's' }}</span></span>
+          <span class="subject">{{ p.account }}{% if p.latest %} · latest {{ p.latest.when }}{% if p.latest.language %}, {{ p.latest.language }}{% endif %}{% endif %}</span>
+        </span>
+        <span class="chevron" aria-hidden="true">›</span>
+      </summary>
+      <div class="person-body">
+        {{ appointment_list(p.appointments) }}
+        {% if p.more %}<p class="small muted">And {{ p.more }} older.</p>{% endif %}
+        {% if p.latest %}<p class="small"><a href="{{ url_for('lookup', n=p.latest.number) }}">Open their latest appointment</a> to see their email address and use <strong>More from this requester</strong>.</p>{% endif %}
+      </div>
+    </details>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+{% endfor %}
+
+{% if not matches and not contacts and not others %}
+<div class="card empty">
+  <h2>Nothing found in Boostlingo</h2>
+  <p class="muted">No account, requester or appointment matches {{ emails | join(', ') or ('“' ~ (name or q) ~ '”') }}. They may be new: check with the requester which organization they're with, or search Boostlingo by name.</p>
+</div>
+{% endif %}
+<p class="small muted">To clone an appointment: open it in Boostlingo and choose <strong>Clone</strong> from its menu. Everything here is fetched live and not saved.</p>
+{% endblock %}

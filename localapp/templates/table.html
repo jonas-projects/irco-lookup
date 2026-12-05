@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Table from image – IRCO lookup{% endblock %}
+{% block wrap %}wide{% endblock %}
+{% block hero %}
+<section class="hero day-hero">
+  <div class="wrap wide">
+    <p class="eyebrow">Screenshot or PDF to text</p>
+    <h1>Table from <span class="accent">image</span></h1>
+    <p class="lead">Paste a screenshot of a spreadsheet (Ctrl+V), or drop images or PDFs here. The cells come back as text in the same layout, ready to paste into Google Sheets. Read on this computer with Windows' own text recognition; nothing is uploaded anywhere or kept.</p>
+  </div>
+</section>
+{% endblock %}
+{% block content %}
+<section class="card pad ts-drop" id="ts-drop" tabindex="0" aria-label="Drop or paste images and PDFs here">
+  <div class="ts-drop-inner">
+    <p class="ts-drop-title">Paste (Ctrl+V) or drop screenshots and PDFs</p>
+    <p class="muted small">PNG, JPG or PDF, several at once. Pages with the same columns become one table; pasting more adds to it.</p>
+    <div class="actions">
+      <label class="btn small" for="ts-files">Choose files</label>
+      <input type="file" id="ts-files" accept="image/*,application/pdf,.pdf" multiple hidden>
+      <button type="button" class="btn ghost small" id="ts-clear" hidden>Start over</button>
+    </div>
+    <p class="ts-status" id="ts-status" role="status" aria-live="polite"></p>
+  </div>
+</section>
+
+<div id="ts-results"></div>
+
+<template id="ts-table-tpl">
+  <section class="card pad ts-table-card">
+    <div class="ts-head">
+      <div>
+        <h2 class="ts-title"></h2>
+        <p class="muted small ts-meta"></p>
+      </div>
+      <div class="ts-tools">
+        <label class="ts-opt"><input type="checkbox" class="ts-with-headers"> Include headings</label>
+        <button type="button" class="btn small ts-copy">Copy for Google Sheets</button>
+        <button type="button" class="btn ghost small ts-csv">Download CSV</button>
+      </div>
+    </div>
+    <p class="hint ts-help">Amber cells are ones the readings disagreed on; check them against the image (it shows under the table while a cell is selected). Click a cell to edit it. Click a heading to leave that column out of the copy.</p>
+    <div class="table-wrap ts-wrap"><table class="ts-grid"><thead></thead><tbody></tbody></table></div>
+  </section>
+</template>
+
+<aside class="ts-loupe" id="ts-loupe" hidden aria-live="polite">
+  <div class="ts-loupe-img" id="ts-loupe-img"></div>
+  <div class="ts-loupe-side">
+    <p class="ts-loupe-label muted small" id="ts-loupe-label"></p>
+    <div class="ts-alts" id="ts-alts"></div>
+  </div>
+</aside>
+
+<details class="card pad ts-sources" id="ts-sources" hidden>
+  <summary><h2>Pages read</h2></summary>
+  <div class="ts-pages" id="ts-pages"></div>
+</details>
+<script src="{{ url_for('static', filename='tablescan.js') }}"></script>
+{% endblock %}

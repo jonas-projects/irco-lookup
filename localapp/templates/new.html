@@ -1,0 +1,481 @@
+{% extends "base.html" %}
+{% block title %}New appointment – IRCO lookup{% endblock %}
+{% block wrap %}wide{% endblock %}
+{% macro select(field, options, value, placeholder='Select an Option', blank=true, cls='') -%}
+<select name="{{ field }}" {% if field != 'b_lang_to' %}id="{{ field }}"{% endif %} {% if cls %}class="{{ cls }}"{% endif %} aria-label="{{ placeholder }}">
+  {% if blank %}<option value="">{{ placeholder }}</option>{% endif %}
+  {% for id, label in options %}<option value="{{ id }}" {{ 'selected' if id == value }}>{{ label }}</option>{% endfor %}
+</select>
+{%- endmacro %}
+{% macro star(on) %}{% if on %} <span class="req" title="Required">*</span>{% endif %}{% endmacro %}
+{% macro head(title, sub) %}
+<div class="section-head"><h2>{{ title }}</h2>{% if sub %}<p class="section-sub">{{ sub }}</p>{% endif %}</div>
+{% endmacro %}
+{#- Boostlingo shows some parts only in some states; the same named rule hides them here and in the page script. -#}
+{% macro when(rule) %}data-show="{{ rule }}" {{ 'hidden' if not rules[rule] }}{% endmacro %}
+{#- Fields the scheduler always fills in: amber until filled, then green. The script keeps the state current. -#}
+{% macro attn(key, filled=none) %}attn {{ 'attn-filled' if (attention[key] if filled is none else filled) else 'attn-empty' }}" data-attn="{{ key }}{% endmacro %}
+{% macro radios(field, options, value) %}
+<div class="choices" role="radiogroup">
+  {% for val, label in options %}<label class="choice"><input type="radio" name="{{ field }}" value="{{ val }}" {{ 'checked' if val == value }}>{{ label }}</label>{% endfor %}
+</div>
+{% endmacro %}
+
+{% block hero %}
+<section class="hero day-hero">
+  <div class="wrap wide">
+    <p class="eyebrow">New appointment · mirror</p>
+    <h1>Create <span class="accent">Appointment</span></h1>
+    <p class="lead">Boostlingo's New Appointment form, rebuilt here from the same lists and account settings. Fill it in and the preview shows the booking it would make. Nothing is saved or sent to Boostlingo.</p>
+    <div class="actions">
+      <a class="btn ghost small" href="{{ boostlingo_form_url }}" target="_blank" rel="noopener noreferrer">Open the real form in Boostlingo</a>
+      {% if not pick %}<a class="btn ghost small" href="{{ url_for('new_appointment') }}">Change account</a>{% endif %}
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% macro paste_box(open) %}
+<section class="card pad paste-card">
+  <details {{ 'open' if open }}>
+    <summary><strong>Fill from a pasted request or payload</strong> <span class="muted small">the intake skill's request block, or a payload copied from the preview</span></summary>
+    {% if paste_error %}<p class="error" role="alert">{{ paste_error }}</p>{% endif %}
+    <form method="post" action="{{ url_for('new_appointment_paste') }}">
+      <textarea class="code-box" name="payload" rows="8" placeholder='{ "account": "MECP", "mode": "onsite", ... }   or   { "startTime": "...", "clientCompanyId": ... }' aria-label="Request or payload to fill the form from">{{ paste_text or '' }}</textarea>
+      <p class="hint">A request billed to CareOregon has the client's coverage checked in HealthTrio as it is pasted (while the HealthTrio pill in the header is green), and lands on CareOregon Networks with the account's questions filled when the plan is active.</p>
+      <div class="nf-actions">
+        <button class="btn" type="submit">Fill the form</button>
+        <span class="hint">Names are matched to Boostlingo here; anything that can't be matched is listed so you can set it by hand. Nothing is saved.</span>
+      </div>
+    </form>
+  </details>
+</section>
+{% endmacro %}
+{% block content %}
+{% if pick %}
+{{ paste_box(true) }}
+<section class="card pad">
+  {{ head('Account', 'Select Account: the client account the appointment is booked under') }}
+  <form method="get" class="search" role="search">
+    <input type="search" name="acct_q" value="{{ acct_q }}" placeholder="Account name, e.g. Multco Health" aria-label="Account name" autofocus>
+    <button class="btn" type="submit">Find account</button>
+  </form>
+  {% if acct_q %}
+    {% if accounts %}
+    <ul class="list" style="margin-top:14px">
+      {% for a in accounts %}
+      <li><a class="row" href="{{ url_for('new_appointment', account=a.id) }}">
+        <span class="who"><strong>{{ a.name }}</strong>{% if a.disabled %} <span class="pill bad">Disabled</span>{% endif %}</span>
+        <span class="muted small">{{ a.timezone.replace('_', ' ') }}</span>
+      </a></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted" style="margin-top:14px">No account matches “{{ acct_q }}”.</p>{% endif %}
+  {% else %}
+  <p class="hint">Type part of the account name, as in Boostlingo's own “Select Account” box.</p>
+  {% endif %}
+</section>
+{% else %}
+{% if paste_left %}
+<section class="card pad">
+  <p class="eyebrow">Filled from your paste</p>
+  <p class="muted" style="margin:0 0 6px">Left for you to set:</p>
+  <ul class="bookings-list">{% for item in paste_left %}<li class="bad"><span>{{ item }}</span></li>{% endfor %}</ul>
+</section>
+{% endif %}
+{{ paste_box(false) }}
+<form method="get" class="nf" id="nf" action="{{ url_for('new_appointment') }}" data-json="{{ url_for('new_appointment_json') }}" data-places="{{ url_for('new_places_json') }}" data-save="{{ url_for('new_appointment_save') }}" data-duplicates="{{ url_for('new_duplicates_json') }}" data-requesters="{{ url_for('new_requesters_json') }}">
+<input type="hidden" name="account" value="{{ account.id }}">
+<div class="nf-layout">
+<div class="nf-form">
+
+  <section class="card pad" {{ when('scheduled_call') }}>
+    {{ head('Invite List', 'People to invite to the scheduled call (Boostlingo lists this first)') }}
+    <div id="invite_rows">
+      {% for r in invitees %}
+      <div class="field-grid invite-row">
+        <div><label>Name</label><input type="text" name="inv_name" value="{{ r.name }}" placeholder="Name"></div>
+        <div><label>Email</label><input type="text" name="inv_email" value="{{ r.email }}" placeholder="Email" inputmode="email"></div>
+        <div><label>Phone</label><input type="text" name="inv_phone" value="{{ r.phone }}" placeholder="Phone" inputmode="tel"></div>
+      </div>
+      {% endfor %}
+    </div>
+    <button class="btn ghost small" type="button" id="invite_add">Add</button>
+  </section>
+  <section class="card pad">
+    {{ head('Account', '') }}
+    <div class="account-row">
+      <div><strong>{{ account.name }}</strong>{% if account.disabled %} <span class="pill bad">Disabled</span>{% endif %}
+        {% if account.timezone %}<span class="muted small"> · {{ account.timezone.replace('_', ' ') }}</span>{% endif %}</div>
+      <a class="btn ghost small" href="{{ url_for('new_appointment') }}">Change</a>
+    </div>
+    <p class="hint" style="margin-top:8px">
+      {% if account.travel.status == 'allowed' %}<span class="pill ok">Travel billed</span> <span class="muted">{{ account.travel.evidence }}</span>
+      {% elif account.travel.status == 'not allowed' %}<span class="pill need">Travel not billed</span> <span class="muted">{{ account.travel.evidence }}</span>
+      {% else %}<span class="pill">Travel not mentioned in the account notes</span>{% endif %}
+    </p>
+    {% if account.notes %}
+    <details class="small"><summary>Account notes</summary><pre class="notes-text">{{ account.notes }}</pre></details>
+    {% endif %}
+  </section>
+
+  {% if shown('communication type') %}
+  <section class="card pad">
+    {{ head('Communication Type', 'How the interpretation is delivered') }}
+    <div class="choices" role="radiogroup" aria-label="Communication type">
+      {% for key, label in comm_options %}
+      <label class="choice"><input type="radio" name="comm" value="{{ key }}" {{ 'checked' if key == comm }}>{{ label }}</label>
+      {% endfor %}
+    </div>
+    {% if onsite_options %}
+    <div class="field-grid" {{ when('onsite') }}>
+      <div><label for="onsite_type">Onsite type{{ star(true) }}</label>{{ select('onsite_type', onsite_options, onsite_type, blank=false) }}</div>
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
+
+
+  <section class="card pad">
+    {{ head('Language', 'Requested language pair and interpreter requirements') }}
+    <div class="field-grid">
+      <div><label for="lang_from">Language From{{ star(true) }}</label>{{ select('lang_from', languages, lang_from, 'Language From', cls='combo') }}</div>
+      <div class="{{ attn('lang_to') }}"><label for="lang_to">Language To{{ star(true) }}</label>{{ select('lang_to', languages, lang_to, 'Language To', cls='combo') }}</div>
+      {% if shown('gender') %}<div><label for="gender">Gender{{ star(required('gender')) }}</label>{{ select('gender', genders, gender, blank=false) }}</div>{% endif %}
+    </div>
+  </section>
+
+  <section class="card pad">
+    {{ head('Client & Account', 'Who the appointment is for') }}
+    <div class="field-grid">
+      <div><label for="appointment_type">Appointment Type{{ star(true) }}</label>{{ select('appointment_type', appointment_types, appointment_type, blank=false) }}</div>
+      {% if shown('requestor') %}
+      <div class="{{ attn('requester') }}"><label for="requester" class="label-row">Requestor{{ star(false) }}
+          <button class="btn ghost small inline" type="button" id="requester_refresh" title="Re-read this account's requesters from Boostlingo, e.g. after adding one">Refresh</button>
+          <span class="hint inline" id="requester_status"></span></label>
+        <select name="requester" id="requester" class="combo">
+          <option value="">Not specified</option>
+          {% for r in requesters %}<option value="{{ r.id }}" {{ 'selected' if r.id == requester }}>{{ r.name }}{% if r.email %} · {{ r.email }}{% endif %}</option>{% endfor %}
+        </select></div>
+      {% endif %}
+      {% if shown('subject') %}<div class="span2 {{ attn('subject') }}"><label for="subject">Subject{{ star(required('subject')) }}</label><input type="text" name="subject" id="subject" value="{{ subject }}" placeholder="Subject"></div>{% endif %}
+      <div><label for="service_type">Service Delivery{{ star(true) }}</label>{{ select('service_type', service_types, service_type, 'Service Type') }}</div>
+      <div><label for="sub_type">Service Classification</label>
+        <select name="sub_type" id="sub_type" {{ 'disabled' if not sub_types }}>
+          <option value="">{{ 'Select an Option' if sub_types else 'None for this service type' }}</option>
+          {% for id, label in sub_types %}<option value="{{ id }}" {{ 'selected' if id == sub_type }}>{{ label }}</option>{% endfor %}
+        </select></div>
+      {% if shown('priority') %}
+      <div><label for="priority">Account Priority</label>{{ select('priority', priorities, priority, blank=false) }}
+        <input type="text" name="special_priority" id="special_priority" value="{{ special_priority }}" placeholder="Special Priority" aria-label="Special account priority" class="stacked" {{ when('priority_special') }}></div>
+      <div><label for="interpreter_priority">Interpreter Priority</label>{{ select('interpreter_priority', priorities, interpreter_priority, blank=false) }}
+        <input type="text" name="interpreter_special" id="interpreter_special" value="{{ interpreter_special }}" placeholder="Special Priority" aria-label="Special interpreter priority" class="stacked" {{ when('interpreter_special') }}></div>
+      {% endif %}
+      {% if shown('record id') %}<div class="span2"><label for="record_id">Record ID</label><input type="text" name="record_id" id="record_id" value="{{ record_id }}" placeholder="Record ID"></div>{% endif %}
+    </div>
+  </section>
+
+  {% if shown('consumer information') %}
+  <section class="card pad">
+    {{ head('Consumer', 'Who the interpretation is for') }}
+    <div class="{{ attn('consumer') }}">
+    <label for="consumer_type">Consumer{{ star(required('consumer information')) }}</label>
+    {{ select('consumer_type', consumer_types, consumer_type) }}
+    </div>
+    <div {{ when('consumer_chosen') }}>
+      <label for="consumer_q">Search Consumer</label>
+      <div class="search-row">
+        <input type="search" name="consumer_q" id="consumer_q" value="{{ consumer_q }}" placeholder="Name (at least 2 letters)" autocomplete="off">
+      </div>
+      <select name="consumer" id="consumer" class="stacked" {{ 'hidden' if not consumer_options }} aria-label="Matching consumers">
+        <option value="">Choose a match to fill in the details</option>
+        {% for id, label in consumer_options %}<option value="{{ id }}" {{ 'selected' if id == consumer }}>{{ label }}</option>{% endfor %}
+      </select>
+      <p class="hint" id="consumer_hint" {{ 'hidden' if consumer_options }}>{% if consumer_q %}No consumer in this account matches “{{ consumer_q }}”; type the details below.{% else %}Search to fill the details from an existing consumer, or type them below.{% endif %}</p>
+      <div class="field-grid">
+        <div><label for="c_first">First name{{ star(true) }}</label><input type="text" name="c_first" id="c_first" value="{{ consumer_details.c_first }}"></div>
+        <div><label for="c_last">Last Name</label><input type="text" name="c_last" id="c_last" value="{{ consumer_details.c_last }}"></div>
+        <div><label for="c_email">Email</label><input type="text" name="c_email" id="c_email" value="{{ consumer_details.c_email }}" inputmode="email"></div>
+        <div><label for="c_phone">Primary Number</label><input type="text" name="c_phone" id="c_phone" value="{{ consumer_details.c_phone }}" inputmode="tel"></div>
+        <div><label for="c_dob">Date of Birth</label><input type="date" name="c_dob" id="c_dob" value="{{ consumer_details.c_dob }}"></div>
+        <div><label for="c_mobile">Mobile Number</label><input type="text" name="c_mobile" id="c_mobile" value="{{ consumer_details.c_mobile }}" inputmode="tel"></div>
+        <div><label for="c_mrn">Consumer ID (MRN)</label><input type="text" name="c_mrn" id="c_mrn" value="{{ consumer_details.c_mrn }}"></div>
+        <div><label for="c_pmi">PMI</label><input type="text" name="c_pmi" id="c_pmi" value="{{ consumer_details.c_pmi }}"></div>
+        <div><label for="c_employer">Employer</label><input type="text" name="c_employer" id="c_employer" value="{{ consumer_details.c_employer }}"></div>
+        <div><label for="c_incident">Incident Date</label><input type="date" name="c_incident" id="c_incident" value="{{ consumer_details.c_incident }}"></div>
+      </div>
+      <div class="choices">
+        <label class="choice"><input type="checkbox" name="c_can_contact" id="c_can_contact" value="1" {{ 'checked' if can_contact }}>Can Contact?</label>
+        <label class="choice"><input type="checkbox" name="c_save" value="1" {{ 'checked' if request.args.get('c_save') }}>Save to Consumer List</label>
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="card pad">
+    {{ head('Date & Time', 'Duration auto-fills the end time') }}
+    <div class="field-grid">
+      <div class="span2 {{ attn('dates') }}"><label>Dates{{ star(true) }}</label>
+        <div class="dates" data-dates>
+          <input type="text" name="dates" value="{{ dates }}" class="dates-value" placeholder="YYYY-MM-DD, comma separated" aria-label="Dates" autocomplete="off">
+          <div class="chips" aria-live="polite"></div>
+          <div class="search-row">
+            <input type="date" class="date-add" aria-label="Add a date">
+            <button class="btn ghost small" type="button" data-add-date>Add</button>
+            <button class="btn ghost small" type="button" data-add-week title="Adds a date one week after the latest one">+1 week</button>
+          </div>
+        </div>
+        <p class="hint">Pick one date, or several for the same booking on more days: one appointment per date.</p></div>
+      <div><label for="tz">Timezone{{ star(true) }}</label>
+        <select name="tz" id="tz" class="combo">
+          <optgroup label="Common">{% for z in tz_common %}<option value="{{ z }}" {{ 'selected' if z == tz }}>{{ z.replace('_', ' ') }}</option>{% endfor %}</optgroup>
+          <optgroup label="All">{% for z in tz_all %}{% if z not in tz_common %}<option value="{{ z }}" {{ 'selected' if z == tz }}>{{ z.replace('_', ' ') }}</option>{% endif %}{% endfor %}</optgroup>
+        </select>
+        {% if tz == account.timezone %}<p class="hint">Defaulted to the account's timezone</p>{% endif %}</div>
+      <div class="{{ attn('start') }}"><label for="start">Start Time{{ star(true) }}</label>
+        <select name="start" id="start" class="combo" aria-label="Start time">
+          <option value="">Select time</option>
+          {% for t, label in time_options %}<option value="{{ t }}" {{ 'selected' if t == start_sel }}>{{ label }}</option>{% endfor %}
+          <option value="other" {{ 'selected' if start_sel == 'other' }}>Other time…</option>
+        </select>
+        <input type="time" name="start_custom" id="start_custom" class="stacked" value="{{ start_custom }}" aria-label="Exact start time" {{ when('start_other') }}></div>
+      <div class="{{ attn('end') }}"><label for="end">End Time{{ star(true) }}</label>
+        <select name="end" id="end" class="combo" aria-label="End time">
+          <option value="">Select time</option>
+          {% for t, label in time_options %}<option value="{{ t }}" {{ 'selected' if t == end_sel }}>{{ label }}</option>{% endfor %}
+          <option value="other" {{ 'selected' if end_sel == 'other' }}>Other time…</option>
+        </select>
+        <input type="time" name="end_custom" id="end_custom" class="stacked" value="{{ end_custom }}" aria-label="Exact end time" {{ when('end_other') }}></div>
+      <div><label for="duration">Duration{{ star(true) }}</label><input type="text" name="duration" id="duration" value="{{ duration }}" placeholder="02:00" inputmode="numeric" pattern="\d{1,2}:\d{2}">
+        <input type="hidden" name="time_mode" id="time_mode" value="{{ time_mode }}"></div>
+      {% if shown('recurrence') %}<div><label for="recurrence">Recurrence</label>{{ select('recurrence', recurrences, recurrence, blank=false) }}</div>{% endif %}
+      <div><label for="copies">Copies</label><input type="number" name="copies" id="copies" value="{{ copies }}" min="1" max="40">
+        <p class="hint">Identical appointments per date, e.g. one per interpreter for the same session</p></div>
+    </div>
+    <div class="nf-actions" id="copy_main_wrap">
+      <button class="btn ghost small" type="button" id="copy_main" title="Starts a More bookings row with these times and this language, without the dates">Copy to More bookings</button>
+    </div>
+    {% if shown('recurrence') %}
+    <div {{ when('recurring') }}>
+      <div class="field-grid">
+        <div><label for="rec_restrict">Recurrence Restriction{{ star(true) }}</label>
+          <select name="rec_restrict" id="rec_restrict"><option value="count" {{ 'selected' if rec_restrict == 'count' }}>By count</option><option value="until" {{ 'selected' if rec_restrict == 'until' }}>By date until</option></select></div>
+        <div {{ when('rec_count') }}><label for="rec_count">Number of Appointments{{ star(true) }}</label><input type="number" name="rec_count" id="rec_count" value="{{ rec_count }}" min="1" max="365"></div>
+        <div {{ when('rec_until') }}><label for="rec_until">Until{{ star(true) }}</label><input type="date" name="rec_until" id="rec_until" value="{{ rec_until }}"></div>
+      </div>
+      <div {{ when('rec_daily') }}>
+        {{ radios('rec_daily_mode', [('every', 'Every (Days)'), ('weekdays', 'Every weekday (Mon-Fri)')], rec_daily_mode) }}
+      </div>
+      <div class="field-grid">
+        <div {{ when('rec_daily_every') }}><label for="rec_every_d">Every (Days)</label><input type="number" name="rec_every" id="rec_every_d" value="{{ rec_every }}" min="1" max="99" {{ 'disabled' if not rules.rec_daily_every }}></div>
+        <div {{ when('rec_weekly') }}><label for="rec_every_w">Every (Weeks)</label><input type="number" name="rec_every" id="rec_every_w" value="{{ rec_every }}" min="1" max="99" {{ 'disabled' if not rules.rec_weekly }}></div>
+        <div {{ when('rec_monthly') }}><label for="rec_every_m">Every (Months)</label><input type="number" name="rec_every" id="rec_every_m" value="{{ rec_every }}" min="1" max="99" {{ 'disabled' if not rules.rec_monthly }}></div>
+      </div>
+      <div {{ when('rec_weekly') }}>
+        <label>Repeat On</label>
+        <div class="choices">
+          {% for flag, name in weekdays %}<label class="choice"><input type="checkbox" name="rec_days" value="{{ flag }}" {{ 'checked' if flag in rec_days }}>{{ name }}</label>{% endfor %}
+        </div>
+      </div>
+      <div {{ when('rec_monthly') }}>
+        {{ radios('rec_month_mode', [('day', 'Day'), ('the', 'The')], rec_month_mode) }}
+        <div class="field-grid">
+          <div {{ when('rec_month_day') }}><label for="rec_day_of_month">Day of month</label><input type="number" name="rec_day_of_month" id="rec_day_of_month" value="{{ rec_day_of_month }}" min="1" max="31"></div>
+          <div {{ when('rec_month_the') }}><label for="rec_week_of_month">Week of month{{ star(true) }}</label>{{ select('rec_week_of_month', weeks_of_month, rec_week_of_month, blank=false) }}</div>
+          <div {{ when('rec_month_the') }}><label for="rec_weekday">Day of week{{ star(true) }}</label>{{ select('rec_weekday', weekdays, rec_weekday, blank=false) }}</div>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="card pad">
+    {{ head('More bookings', 'Make several appointments at once: each row shares everything on this page except its dates, time or language, and makes one appointment per date. Blank cells mean "same as the first booking".') }}
+    <div id="booking_rows">
+      {% for r in extra_rows %}
+      <div class="field-grid booking-row">
+        <div class="span2"><label>Dates</label><div class="dates" data-dates>
+          <input type="text" name="b_dates" value="{{ r.dates }}" class="dates-value" placeholder="YYYY-MM-DD, comma separated" aria-label="Dates for this row" autocomplete="off">
+          <div class="chips" aria-live="polite"></div>
+          <div class="search-row">
+            <input type="date" class="date-add" aria-label="Add a date">
+            <button class="btn ghost small" type="button" data-add-date>Add</button>
+            <button class="btn ghost small" type="button" data-add-week title="Adds a date one week after the latest one">+1 week</button>
+          </div>
+        </div></div>
+        <div><label>Start</label><select name="b_start" class="combo" aria-label="Start time"><option value="">Same</option>{% for t, label in time_options %}<option value="{{ t }}" {{ 'selected' if t == r.start }}>{{ label }}</option>{% endfor %}</select></div>
+        <div><label>End</label><select name="b_end" class="combo" aria-label="End time"><option value="">Same</option>{% for t, label in time_options %}<option value="{{ t }}" {{ 'selected' if t == r.end }}>{{ label }}</option>{% endfor %}</select></div>
+        <div><label>Duration</label><input type="text" name="b_duration" value="{{ r.duration }}" placeholder="same" inputmode="numeric"></div>
+        <div><label>Copies</label><input type="number" name="b_copies" value="{{ r.copies if r.copies > 1 else '' }}" min="1" max="40" placeholder="1"></div>
+        <div class="span2"><label>Language To</label>{{ select('b_lang_to', languages, r.lang_to, 'Same as the first booking', cls='combo') }}</div>
+        <div class="row-tools"><button class="btn ghost small" type="button" data-copy title="A new row with these times and this language, without the dates">Copy</button><button class="btn ghost small" type="button" data-remove>Remove</button></div>
+      </div>
+      {% endfor %}
+      <div class="field-grid booking-row">
+        <div class="span2"><label>Dates</label><div class="dates" data-dates>
+          <input type="text" name="b_dates" value="" class="dates-value" placeholder="YYYY-MM-DD, comma separated" aria-label="Dates for this row" autocomplete="off">
+          <div class="chips" aria-live="polite"></div>
+          <div class="search-row">
+            <input type="date" class="date-add" aria-label="Add a date">
+            <button class="btn ghost small" type="button" data-add-date>Add</button>
+            <button class="btn ghost small" type="button" data-add-week title="Adds a date one week after the latest one">+1 week</button>
+          </div>
+        </div></div>
+        <div><label>Start</label><select name="b_start" class="combo" aria-label="Start time"><option value="">Same</option>{% for t, label in time_options %}<option value="{{ t }}">{{ label }}</option>{% endfor %}</select></div>
+        <div><label>End</label><select name="b_end" class="combo" aria-label="End time"><option value="">Same</option>{% for t, label in time_options %}<option value="{{ t }}">{{ label }}</option>{% endfor %}</select></div>
+        <div><label>Duration</label><input type="text" name="b_duration" value="" placeholder="same" inputmode="numeric"></div>
+        <div><label>Copies</label><input type="number" name="b_copies" value="" min="1" max="40" placeholder="1"></div>
+        <div class="span2"><label>Language To</label>{{ select('b_lang_to', languages, none, 'Same as the first booking', cls='combo') }}</div>
+        <div class="row-tools"><button class="btn ghost small" type="button" data-copy title="A new row with these times and this language, without the dates">Copy</button><button class="btn ghost small" type="button" data-remove>Remove</button></div>
+      </div>
+    </div>
+    <div class="nf-actions">
+      <button class="btn ghost small" type="button" id="booking_add">Add a booking</button>
+    </div>
+  </section>
+
+  {% if shown('location') %}
+  <section class="card pad">
+    {{ head('Location', 'Where the interpreter should report') }}
+    <div class="{{ attn('place') }}">
+    <label for="place_q"><span id="loc_label">{{ loc_label }}</span><span data-show="onsite" {{ 'hidden' if not rules.onsite }}>{{ star(true) }}</span></label>
+    <div class="place-box">
+      <div class="search-row">
+        <input type="search" name="place_q" id="place_q" value="{{ place_q }}" placeholder="Start typing an address{{ ' or a saved location' if rules.onsite }}" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="place_list">
+      </div>
+      <input type="hidden" name="place" id="place" value="{{ place }}">
+      <ul class="suggestions" id="place_list" role="listbox" hidden></ul>
+    </div>
+    <p class="chosen" {{ when('place_picked') }}><strong>Selected:</strong> <span id="place_where">{{ where }}</span> <button class="btn ghost small" type="button" id="place_clear">Change</button></p>
+    </div>
+    <p class="hint">Pick an address from the suggestions; typed text alone isn't used as an address.
+      {% if places_provider == 'google' %}Looked up with Google Places, as Boostlingo does.{% else %}Looked up with the US Census geocoder (complete street addresses, US only); add GOOGLE_MAPS_API_KEY to .env for Google Places, as Boostlingo uses.{% endif %}</p>
+    <div class="field-grid">
+      <div><label for="suite">Suite/Room #</label><input type="text" name="suite" id="suite" value="{{ suite }}" placeholder="Suite/Room #"></div>
+    </div>
+    <div class="choices"><label class="choice"><input type="checkbox" name="save_loc" value="1" {{ 'checked' if save_loc }}>Save to Locations for Account</label></div>
+  </section>
+  {% endif %}
+
+  {% if shown('rates') %}
+  <section class="card pad">
+    {{ head('Rates', 'Client and interpreter rate overrides') }}
+    {% for prefix, title, who, sub, rate, mode_rule, pay in [
+        ('acct', 'Account Rates', 'Account will be paid', '', acct_rate, 'acct_override', acct_pay),
+        ('int', 'Interpreter Pay', 'Interpreter will be paid', 'Only effects newly added interpreters', int_rate, 'int_override', int_pay)] %}
+    <div class="field-grid rate-row">
+      <div><label for="{{ prefix }}_rate_mode">{{ title }}</label>
+        <select name="{{ prefix }}_rate_mode" id="{{ prefix }}_rate_mode">
+          {% for val, label in rate_modes %}<option value="{{ val }}" {{ 'selected' if val == rate.mode }}>{{ label if val == 'override' else who ~ ' ' ~ ('at the ' if val == 'standard' else 'the ') ~ label }}</option>{% endfor %}
+        </select>{% if sub %}<p class="hint">{{ sub }}</p>{% endif %}</div>
+      <div {{ when('scheduled_call') }}><label for="{{ prefix }}_pay_option">{{ 'Account will be charged based on' if prefix == 'acct' else 'Interpreter will be paid based on' }}</label>
+        {{ select(prefix ~ '_pay_option', pay_options, pay, blank=false) }}</div>
+    </div>
+    <div class="field-grid" {{ when(mode_rule) }}>
+      <div><label for="{{ prefix }}_rate">Rate{{ star(true) }}</label><input type="text" name="{{ prefix }}_rate" id="{{ prefix }}_rate" value="{{ rate.rate }}" inputmode="decimal" placeholder="0.00"></div>
+      <div><label for="{{ prefix }}_rate_unit">Time{{ star(true) }}</label>{{ select(prefix ~ '_rate_unit', rate_units, rate.unit, blank=false) }}</div>
+      <div><label for="{{ prefix }}_rounding">Rounding{{ star(true) }}</label>{{ select(prefix ~ '_rounding', rate_rounding, rate.rounding, blank=false) }}</div>
+      <div><label for="{{ prefix }}_direction">Direction</label>{{ select(prefix ~ '_direction', rate_directions, rate.direction) }}</div>
+      <div><label for="{{ prefix }}_min">Minimum (min)</label><input type="text" name="{{ prefix }}_min" id="{{ prefix }}_min" value="{{ rate.minimum }}" inputmode="numeric"></div>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <section class="card pad">
+    {{ head('Options & Notes', 'Flags, internal notes, and the client-facing description') }}
+    {% if shown('automation settings') %}
+    <label>Appointment Auto-Broadcasting</label>
+    <div class="choices" role="radiogroup">
+      {% for val, label in automation %}<label class="choice"><input type="radio" name="auto_broadcast" value="{{ val }}" {{ 'checked' if val == auto_broadcast }}>{{ label }}{% if not val %} (currently {{ 'On' if system_broadcast else 'Off' }}){% endif %}</label>{% endfor %}
+    </div>
+    <label>Appointment Auto-Confirmation</label>
+    <div class="choices" role="radiogroup">
+      {% for val, label in automation %}<label class="choice"><input type="radio" name="auto_confirm" value="{{ val }}" {{ 'checked' if val == auto_confirm }}>{{ label }}{% if not val %} (currently {{ 'On' if system_confirm else 'Off' }}){% endif %}</label>{% endfor %}
+    </div>
+    {% endif %}
+    {% for f in options_fields %}
+      {% if f.kind == 'builtin' and f.name == 'description' %}
+        <div class="{{ attn('description') }}"><label for="description">Description{{ star(f.required) }}</label><textarea name="description" id="description" placeholder="Description">{{ description }}</textarea></div>
+      {% elif f.kind == 'builtin' and f.name == 'notes for pm' %}
+        <label for="notes">Notes for PM{{ star(f.required) }}</label><textarea name="notes" id="notes" placeholder="Notes for PM">{{ notes }}</textarea>
+        {% if f.description %}<p class="hint">{{ f.description }}</p>{% endif %}
+      {% elif f.kind == 'builtin' and f.name == 'number of interpreters' %}
+        <label for="interpreters">Number of Interpreters{{ star(f.required) }}</label><input type="number" name="interpreters" id="interpreters" value="{{ interpreters }}" min="1" max="20">
+      {% elif f.kind == 'text' %}
+        {% if f.attn %}<div class="{{ attn(f.name, f.value != '') }}">{% endif %}
+        <label for="{{ f.name }}">{{ f.label }}{{ star(f.required) }}</label><input type="text" name="{{ f.name }}" id="{{ f.name }}" value="{{ f.value }}">
+        {% if f.description %}<p class="hint">{{ f.description }}</p>{% endif %}
+        {% if f.attn %}</div>{% endif %}
+      {% elif f.kind == 'textarea' %}
+        <label for="{{ f.name }}">{{ f.label }}{{ star(f.required) }}</label><textarea name="{{ f.name }}" id="{{ f.name }}">{{ f.value }}</textarea>
+        {% if f.description %}<p class="hint">{{ f.description }}</p>{% endif %}
+      {% elif f.kind == 'choices' %}
+        <label>{{ f.label }}{{ star(f.required) }}</label>
+        <div class="choices">
+          {% for id, label in f.options %}<label class="choice"><input type="checkbox" name="{{ f.name }}" value="{{ id }}" {{ 'checked' if id in f.value }}>{{ label }}</label>{% endfor %}
+        </div>
+        {% if f.description %}<p class="hint">{{ f.description }}</p>{% endif %}
+      {% endif %}
+    {% endfor %}
+    <div class="nf-actions">
+      <a class="btn ghost" href="{{ url_for('new_appointment', account=account.id) }}">Clear</a>
+    </div>
+  </section>
+</div>
+
+<aside class="nf-preview">
+  <section class="card pad">
+    {{ head('Preview', 'What Boostlingo would save') }}
+    <p class="status" id="status" aria-live="polite"></p>
+    <div class="missing" id="missing">
+      {% for m in missing %}<button type="button" class="pill need jump" data-target="{{ missing_targets[m] }}" title="Go to this field">Needs: {{ m }}</button>{% else %}<span class="pill ok">Everything required is filled in</span>{% endfor %}
+    </div>
+    <div id="warnings">{% for w in warnings %}<p class="warn" role="alert">{{ w }}</p>{% endfor %}</div>
+    <div id="notices">{% for n in notes_list %}<p class="notice">{{ n }}</p>{% endfor %}</div>
+    <ol class="bookings-list" id="bookings" {{ 'hidden' if payload_labels | length < 2 }}>
+      {% for b in bookings %}<li class="{{ 'ok' if b.ok else 'bad' }}{{ ' short' if b.short }}"><strong>{{ b.when }}{% if b.copies > 1 %} × {{ b.copies }}{% endif %}</strong><span>{{ b.language }} · {{ b.duration }}{% if b.short %} · under 1 hour{% endif %}{% if b.copies > 1 %} · {{ b.copies }} identical appointments{% endif %}</span></li>{% endfor %}
+    </ol>
+    <dl class="facts" id="summary">
+      {% for label, value in summary %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}
+    </dl>
+    <div class="save-box" id="save_box">
+      <div class="dupes" id="dupes" role="alert" hidden></div>
+      <label class="broadcast-opt"><input type="checkbox" name="broadcast" value="1" id="broadcast" {{ 'checked' if broadcast }}> <strong>Broadcast after creating</strong> <span class="muted">· invites every interpreter Boostlingo lists as eligible, except banned ones; with a requested interpreter, only them</span></label>
+      <div class="broadcast-who"><label for="requested">Requested interpreter</label><input type="text" name="requested" id="requested" value="{{ requested }}" placeholder="Name(s), e.g. Shayma or Amira"><span class="hint">Filled in, the broadcast goes only to the matching interpreter(s).</span></div>
+      <div class="broadcast-when">
+        <span class="when-label">When</span>
+        <label class="choice"><input type="radio" name="broadcast_when" value="now" {{ 'checked' if broadcast_when != 'later' }}> Right after saving</label>
+        <label class="choice"><input type="radio" name="broadcast_when" value="later" {{ 'checked' if broadcast_when == 'later' }}> Later, at</label>
+        <input type="datetime-local" name="broadcast_at" id="broadcast_at" value="{{ broadcast_at }}" step="300" aria-label="Broadcast time">
+        <span class="hint">Sent by IRCO lookup while it's running (see Broadcasts in the header); closed at the time, it sends as soon as it starts again.</span>
+      </div>
+      <button class="btn" type="button" id="save_btn" {{ 'disabled' if missing }}>Save {{ payload_labels | length }} to Boostlingo</button>
+      <p class="hint" id="save_hint">{% if missing %}Fill in what's still needed first.{% else %}Creates the appointment{{ '' if payload_labels | length == 1 else 's' }} in Boostlingo after you confirm.{% endif %}</p>
+      <div id="save_confirm" hidden>
+        <p class="notice">This creates <strong id="save_count">{{ payload_labels | length }}</strong> appointment(s) in Boostlingo now<span id="save_bc" {{ '' if broadcast else 'hidden' }}>, then broadcasts each to <span id="save_bc_who">{% if requested %}only {{ requested }}{% else %}all eligible interpreters (banned ones skipped){% endif %}</span><span id="save_bc_when">{% if broadcast_when == 'later' %} at {{ broadcast_at | replace('T', ' ') }}{% endif %}</span></span>. Continue?</p>
+        <p class="notice dupes-note" id="save_dupes_note" hidden>Possible duplicates were found above. Check them first; saving creates another appointment alongside.</p>
+        <p class="warn" id="save_short_note" {{ '' if warnings else 'hidden' }}>The warning above still stands (under 1 hour, a long Simultaneous without its second copy, or Number of interpreters not 1). This saves it as is.</p>
+        <div class="nf-actions"><button class="btn" type="button" id="save_yes">Yes, save</button><button class="btn ghost" type="button" id="save_no">Cancel</button></div>
+      </div>
+      <ol class="bookings-list save-results" id="save_results" hidden></ol>
+      <div class="save-copy" id="save_copy" hidden>
+        <p class="hint">Appointment numbers and dates, one per line, to paste into the reply or the tracker.</p>
+        <textarea id="save_copy_text" readonly rows="2" aria-label="Created appointment numbers and dates" spellcheck="false"></textarea>
+        <div class="nf-actions"><button class="btn ghost small" type="button" id="save_copy_btn">Copy</button></div>
+      </div>
+    </div>
+    <details class="small" style="margin-top:12px">
+      <summary>Payload (POST /api/web/appointment/appointment-edit)</summary>
+      <p class="hint">The AppointmentSaveModel this form would send. Shown for checking only; nothing is sent.</p>
+      <textarea class="code-box" id="payload" readonly rows="18" aria-label="Appointment payload">{{ payload_json }}</textarea>
+      <p class="hint">Copied a payload earlier? <a href="{{ url_for('save_payload') }}">Save it from the payload page</a>.</p>
+    </details>
+    <p class="small muted" style="margin-top:12px">Lists come live from Boostlingo.</p>
+  </section>
+</aside>
+</div>
+</form>
+<script src="{{ url_for('static', filename='newform.js') }}" defer></script>
+{% endif %}
+{% endblock %}

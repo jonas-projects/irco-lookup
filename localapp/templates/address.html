@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}{{ q }} – Address search – IRCO lookup{% endblock %}
+{% block hero %}
+<section class="hero">
+  <div class="wrap">
+    <p class="eyebrow">Address search</p>
+    <h1>{{ q }}</h1>
+    <p class="lead">
+      {{ total }} booking{{ '' if total == 1 else 's' }} at this address from {{ first.strftime('%b') }} {{ first.day }} to {{ last.strftime('%b') }} {{ last.day }}{% if last.year != first.year %}, {{ last.year }}{% endif %}{% if places %} · {{ places | length }} saved location{{ '' if places | length == 1 else 's' }}{% endif %}.
+    </p>
+    <form class="search" method="get" action="{{ url_for('address_search') }}" role="search">
+      <input type="search" name="q" value="{{ q }}" placeholder="Street address" aria-label="Street address">
+      <select name="weeks" aria-label="How far back">
+        {% for w in [4, 12, 26, 52] %}<option value="{{ w }}" {{ 'selected' if w == weeks }}>last {{ w }} weeks</option>{% endfor %}
+      </select>
+      <button class="btn" type="submit">Search</button>
+    </form>
+  </div>
+</section>
+{% endblock %}
+{% block content %}
+{% if places %}
+<section class="card pad match">
+  <h2>Saved locations at this address</h2>
+  <p class="small muted">Accounts that have this address saved as one of their locations in Boostlingo.</p>
+  <ul class="list">
+    {% for p in places %}
+    <li class="row"><span class="main">
+      <span class="who"><span>{{ p.account or '(no account)' }}</span></span>
+      <span class="subject">{{ [p.name, p.address] | select | join(' · ') }}</span>
+    </span></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if accounts %}
+<section class="card pad match">
+  <h2>Who books here</h2>
+  <p class="small muted">Click an account to see its bookings at this address.</p>
+  <div class="people-list">
+    {% for a in accounts %}
+    <details class="person" {{ 'open' if accounts | length == 1 }}>
+      <summary class="row">
+        <span class="main">
+          <span class="who"><span>{{ a.account }}</span><span class="when">{{ a.count }} booking{{ '' if a.count == 1 else 's' }}</span></span>
+          <span class="subject">{% if a.requesters %}Requested by {% for name, n in a.requesters %}{{ name }} ({{ n }}){{ ', ' if not loop.last }}{% endfor %}{% else %}Requester not shown{% endif %}</span>
+        </span>
+        <span class="chevron" aria-hidden="true">›</span>
+      </summary>
+      <div class="person-body">
+        <ul class="list">
+          {% for x in a.appointments %}
+          <li class="row appt">
+            <span class="main">
+              <span class="who"><span>{{ x.when }}{% if x.time %} · {{ x.time }}{% endif %}{% if x.length %} · {{ x.length }}{% endif %}</span>{% if x.status %}<span class="pill">{{ x.status }}</span>{% endif %}</span>
+              {% if x.subject %}<span class="subject title-line">{{ x.subject }}</span>{% endif %}
+              <span class="subject strong">{{ [x.language, x.type, x.appointment_type] | select | join(' · ') }}</span>
+              <span class="subject">{{ x.where }}{% if x.requester %} · {{ x.requester }}{% endif %}</span>
+            </span>
+            <span class="links">
+              <a class="btn ghost small" href="{{ url_for('lookup', n=x.number) }}">Details</a>
+              <a class="btn small" href="{{ x.boostlingo_url }}" target="_blank" rel="noopener noreferrer">Boostlingo</a>
+            </span>
+          </li>
+          {% endfor %}
+        </ul>
+        {% if a.more %}<p class="small muted">And {{ a.more }} older.</p>{% endif %}
+      </div>
+    </details>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if not places and not accounts %}
+<div class="card empty">
+  <h2>No bookings at this address</h2>
+  <p class="muted">Nothing matched in the last {{ weeks }} weeks or the next 4. Try fewer words (just the number and street, like “4100 SE 82nd”), or search further back.</p>
+</div>
+{% endif %}
+<p class="small muted">Matches the house number and every word of the street, ignoring “Street/St”, “Southeast/SE” and similar differences. City and zip code (after a comma) are ignored, since bookings write them inconsistently. Bookings are read live from Boostlingo and kept in memory only for 10 minutes, so repeat searches are quick.</p>
+{% endblock %}

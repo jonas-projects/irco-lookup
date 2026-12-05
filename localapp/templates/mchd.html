@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}MCHD batch – IRCO lookup{% endblock %}
+{% block wrap %}wide{% endblock %}
+{% block hero %}
+<section class="hero day-hero">
+  <div class="wrap wide">
+    <p class="eyebrow">County interpreter report to Boostlingo</p>
+    <h1>MCHD <span class="accent">batch</span></h1>
+    <p class="lead">Drop the county's Interpreter Scheduling report (screenshots or PDFs). Each appointment's coverage is checked in HealthTrio, then the ones with no problems are created in Boostlingo and broadcast, after you confirm.</p>
+  </div>
+</section>
+{% endblock %}
+{% block content %}
+<section class="card pad ts-drop" id="mb-drop" tabindex="0" aria-label="Drop or paste the report here">
+  <div class="ts-drop-inner">
+    <p class="ts-drop-title">Paste (Ctrl+V) or drop the report</p>
+    <p class="muted small">PNG, JPG or PDF, several at once. Read on this computer; nothing is kept.</p>
+    <div class="actions">
+      <label class="btn small" for="mb-files">Choose files</label>
+      <input type="file" id="mb-files" accept="image/*,application/pdf,.pdf" multiple hidden>
+      <button type="button" class="btn ghost small" id="mb-clear" hidden>Start over</button>
+    </div>
+    <p class="ts-status" id="mb-status" role="status" aria-live="polite"></p>
+  </div>
+</section>
+
+<section class="card pad mb-steps" id="mb-steps" hidden>
+  <div class="mb-step">
+    <h2>1. Coverage</h2>
+    <p class="muted small" id="mb-ht-state">HealthTrio: not signed in.</p>
+    <div class="actions">
+      <button type="button" class="btn ghost small" id="mb-ht-open">Sign in to HealthTrio</button>
+      <button type="button" class="btn small" id="mb-check">Check coverage</button>
+    </div>
+  </div>
+  <div class="mb-step">
+    <h2>2. Create in Boostlingo</h2>
+    <p class="muted small">Ticked rows with no problems are created on CareOregon Networks (active plan) or Multco Health Division (none), and broadcast to every eligible interpreter (only the requested one, if you name one). Scheduler's initials: <strong>{{ initials }}</strong>.</p>
+    <p class="muted small">Back-to-back appointments (one day, one address, one language) can go to one interpreter: the first is broadcast, and whoever takes it is offered the rest. If nobody takes it within 10 minutes, or they turn the rest down, the rest go to everyone.</p>
+    <div class="broadcast-when" id="mb-when">
+      <span class="when-label">Broadcast</span>
+      <label class="choice"><input type="radio" name="mb_broadcast_when" value="now" checked> Right after creating</label>
+      <label class="choice"><input type="radio" name="mb_broadcast_when" value="later"> Later, at</label>
+      <input type="datetime-local" id="mb-broadcast-at" value="{{ broadcast_at }}" step="300" aria-label="Broadcast time">
+      <span class="hint">Sent by IRCO lookup while it's running (see Broadcasts in the header); closed at the time, it sends as soon as it starts again. A time that has passed becomes the next {{ broadcast_hour }}:00 AM. A group's first appointment is broadcast then, and its 10-minute wait starts then.</span>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn ghost small" id="mb-groups">Suggest groups</button>
+      <button type="button" class="btn small" id="mb-save">Create the ready ones</button>
+    </div>
+  </div>
+  <p class="ts-status" id="mb-step-status" role="status" aria-live="polite"></p>
+</section>
+
+<div id="mb-dupes"></div>
+<div id="mb-results"></div>
+
+<section class="card pad" id="mb-table-card" hidden>
+  <div class="ts-head">
+    <div>
+      <h2 class="ts-title">Appointments</h2>
+      <p class="muted small" id="mb-summary"></p>
+    </div>
+  </div>
+  <p class="hint">Times are the interpreter's: 15 minutes before the visit, at least 75 minutes. Click a row for its details; rows with a problem start open and close once it's fixed. Fix a scan mistake in the details, or open the row in New appointment to finish it by hand.</p>
+  <div class="table-wrap"><table class="mb-grid">
+    <thead><tr><th><input type="checkbox" id="mb-all" checked aria-label="All rows"></th><th></th><th>Visit</th><th>Interpreter</th><th>Clinic</th><th>Patient</th><th>Language</th><th>Coverage</th><th>Ready?</th></tr></thead>
+    <tbody id="mb-rows"></tbody>
+  </table></div>
+</section>
+<details class="card pad mb-report" id="mb-report" hidden>
+  <summary><h2>Report as text</h2></summary>
+  <div class="ts-head">
+    <p class="muted small">Every column as the scan read it, including Appt Notes and Permanent Comments: select names to copy them. Fixes you make in a row's details don't show here.</p>
+    <button type="button" class="btn ghost small" id="mb-report-copy">Copy all for Google Sheets</button>
+  </div>
+  <div id="mb-report-tables"></div>
+</details>
+<script src="{{ url_for('static', filename='mchd.js') }}"></script>
+{% endblock %}

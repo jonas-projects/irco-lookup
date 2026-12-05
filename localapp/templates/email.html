@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Copied email – IRCO lookup{% endblock %}
+{% block hero %}
+<section class="hero day-hero">
+  <div class="wrap">
+    <p class="eyebrow">Copy an email for the intake skill</p>
+    <h1>Email <span class="accent">text</span></h1>
+    <p class="lead">The subject, sender and message of the email you clicked <strong>IRCO copy email</strong> on. Copy it and paste it into a Claude Code session in this repository, then ask for the interpreter request intake. Nothing here was sent to the server: the text travels only in this page's address.</p>
+  </div>
+</section>
+{% endblock %}
+{% block content %}
+<section class="card pad">
+  <div class="nf-actions" style="margin:0 0 10px">
+    <button class="btn" type="button" id="copy_btn">Copy to clipboard</button>
+    <span class="status" id="copy_status" aria-live="polite"></span>
+  </div>
+  <textarea class="code-box" id="email_text" rows="28" aria-label="Email text" placeholder="Nothing arrived. Click IRCO copy email on an open Gmail message; it copies to the clipboard, and opens this page only when the clipboard couldn't be used."></textarea>
+  <p class="hint">Select all and copy works too (click in the box, Ctrl+A, Ctrl+C).</p>
+</section>
+<script src="{{ url_for('static', filename='email.js') }}" defer></script>
+{% endblock %}

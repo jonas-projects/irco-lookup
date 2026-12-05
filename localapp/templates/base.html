@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{% block title %}IRCO lookup{% endblock %}</title>
+  <meta name="referrer" content="no-referrer">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Quicksand:wght@500;600;700&display=swap">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+  <link rel="icon" href="{{ url_for('static', filename='mark.svg') }}" type="image/svg+xml">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="{{ url_for('index') }}">
+        <img class="brand-mark" src="{{ url_for('static', filename='mark.svg') }}" alt="">
+        <span>IRCO lookup<small>Language Bank</small></span>
+      </a>
+      <nav class="nav" aria-label="Main">
+        <a href="{{ url_for('index') }}" class="{{ 'current' if request.endpoint in ('index', 'lookup', 'find', 'address_search') }}">Look up</a>
+        <a href="{{ url_for('day_view') }}" class="{{ 'current' if request.endpoint == 'day_view' }}">Day view</a>
+        <a href="{{ url_for('new_appointment') }}" class="{{ 'current' if request.endpoint in ('new_appointment', 'save_payload') }}">New appointment</a>
+        <a href="{{ url_for('table_page') }}" class="{{ 'current' if request.endpoint == 'table_page' }}">Table from image</a>
+        <a href="{{ url_for('mchd_page') }}" class="{{ 'current' if request.endpoint == 'mchd_page' }}">MCHD batch</a>
+        <a href="{{ url_for('ohp_page') }}" class="{{ 'current' if request.endpoint == 'ohp_page' }}">OHP check</a>
+        <a href="{{ url_for('saved_bookings') }}" class="{{ 'current' if request.endpoint == 'saved_bookings' }}">Saved</a>
+        <a href="{{ url_for('broadcasts_page') }}" class="{{ 'current' if request.endpoint == 'broadcasts_page' }}">Broadcasts</a>
+        <a href="#" class="pill nav-pill ht-off" id="ht-pill" title="HealthTrio session">HealthTrio: …</a>
+        <span class="pill nav-pill" title="Runs on this computer only; writes to Boostlingo only when you press Save and confirm">This computer</span>
+      </nav>
+    </div>
+  </header>
+  {% block hero %}{% endblock %}
+  <main><div class="wrap {% block wrap %}{% endblock %}">{% block content %}{% endblock %}</div></main>
+  <script src="{{ url_for('static', filename='healthtrio.js') }}" defer></script>
+</body>
+</html>

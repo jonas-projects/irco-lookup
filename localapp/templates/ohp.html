@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}OHP check – IRCO lookup{% endblock %}
+{% block wrap %}wide{% endblock %}
+{% block hero %}
+<section class="hero day-hero">
+  <div class="wrap wide">
+    <p class="eyebrow">CareOregon coverage</p>
+    <h1>OHP <span class="accent">check</span></h1>
+    <p class="lead">A list of member IDs, each looked up in HealthTrio: name, effective dates, birth date, member ID, product and benefit plan, filled into the team's workbook on its second sheet. Upload the workbook (IDs in column A of the first sheet) or paste the IDs. HealthTrio must be signed in; the check runs in the background and carries on after a restart or a new sign-in.</p>
+  </div>
+</section>
+{% endblock %}
+{% block content %}
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<section class="card pad">
+  <form method="post" action="{{ url_for('ohp_start') }}" enctype="multipart/form-data" class="form-grid">
+    <label class="field"><span>Workbook (.xlsx)</span><input type="file" name="workbook" accept=".xlsx"></label>
+    <label class="field"><span>Or paste member IDs</span><textarea name="ids" rows="4" placeholder="YD101I3Y VE101S8L ..."></textarea></label>
+    <label class="field"><span>Coverage as of</span><input type="date" name="asof" value="{{ today }}"></label>
+    <label class="field"><span>Name for this check</span><input type="text" name="name" placeholder="e.g. CareOregon Nov 26"></label>
+    <div class="actions"><button class="btn" type="submit">Start the check</button></div>
+  </form>
+  <p class="small muted">Each ID is one HealthTrio search plus one plan page, a few seconds apiece. A workbook of a thousand IDs takes an hour or so; leave IRCO lookup and the HealthTrio window open. Member IDs and names are kept in {{ folder }} until a check is deleted here.</p>
+</section>
+{% for j in jobs %}
+<section class="card pad mt ohp-job" data-job="{{ j.id }}" data-state="{{ j.state }}">
+  <h2>{{ j.name }} <span class="muted small">as of {{ j.asof }} · started {{ j.created[:16].replace('T', ' ') }}</span></h2>
+  <p class="small"><span class="pill status ohp-state">{{ j.state }}</span> <span class="ohp-progress">{{ j.done }} of {{ j.rows_total }} checked</span>{% if j.active is defined %} · <span class="ohp-active">{{ j.active }} active</span>{% endif %}
+    <span class="ohp-note muted">{{ j.note }}</span></p>
+  <div class="progress"><div class="progress-bar" style="width: {{ (100 * j.done // j.rows_total) if j.rows_total else 0 }}%"></div></div>
+  <div class="actions">
+    {% if j.state in ('ready', 'paused', 'stopped') %}<form method="post" action="{{ url_for('ohp_run') }}" class="inline"><input type="hidden" name="job" value="{{ j.id }}"><button class="btn small" type="submit">{{ 'Start' if j.state == 'ready' else 'Continue' }}</button></form>{% endif %}
+    {% if j.state == 'running' %}<form method="post" action="{{ url_for('ohp_stop') }}" class="inline"><input type="hidden" name="job" value="{{ j.id }}"><button class="btn ghost small" type="submit">Stop</button></form>{% endif %}
+    {% if j.done %}<a class="btn ghost small" href="{{ url_for('ohp_download', job=j.id) }}">Download the workbook</a>{% endif %}
+    <form method="post" action="{{ url_for('ohp_delete') }}" class="inline"><input type="hidden" name="job" value="{{ j.id }}"><button class="btn ghost small" type="submit" title="Removes this check and its workbook from this computer">Delete</button></form>
+  </div>
+</section>
+{% endfor %}
+<script src="{{ url_for('static', filename='ohp.js') }}" defer></script>
+{% endblock %}

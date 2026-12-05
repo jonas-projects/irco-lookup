@@ -1,0 +1,18 @@
+python-dotenv
+requests
+boto3
+flask
+waitress
+tzdata
+# OHP check (localapp/ohpcheck.py): the member-id workbook in and out
+openpyxl
+# Table from image: PDF pages to images, image maths, and Windows' built-in OCR
+pymupdf
+numpy
+winrt-runtime
+winrt-Windows.Foundation
+winrt-Windows.Foundation.Collections
+winrt-Windows.Globalization
+winrt-Windows.Graphics.Imaging
+winrt-Windows.Media.Ocr
+winrt-Windows.Storage.Streams

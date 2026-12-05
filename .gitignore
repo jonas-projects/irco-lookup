@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Virtual environment
+.venv/
+venv/
+
+# Secrets and local config
+.env
+google-oauth-client.json
+instance/
+
+# Editors / OS
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
+
+# Script output
+output/
+*.log
+
+# Patient data: MCHD booking sheet and Katalon suite (never commit)
+/Create MCHD Appointments/

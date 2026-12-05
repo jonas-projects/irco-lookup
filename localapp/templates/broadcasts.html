@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Broadcasts – IRCO lookup{% endblock %}
+{% block wrap %}wide{% endblock %}
+{% block hero %}
+<section class="hero day-hero">
+  <div class="wrap wide">
+    <p class="eyebrow">Delayed broadcasts</p>
+    <h1>Waiting to <span class="accent">broadcast</span></h1>
+    <p class="lead">Appointments saved with "Broadcast later". IRCO lookup sends each one at its time while it's running; if it was closed then, it sends as soon as it's started again. The list is kept in {{ queue_path }}.</p>
+    <div class="actions"><a class="btn ghost small" href="{{ url_for('new_appointment') }}">New appointment</a><a class="btn ghost small" href="{{ url_for('saved_bookings') }}">Saved</a></div>
+  </div>
+</section>
+{% endblock %}
+{% block content %}
+{% if not running %}<p class="error" role="alert">The scheduler is off in this copy of the app (IRCO_TOOLS_NO_SCHEDULER); nothing here will be sent on its own.</p>{% endif %}
+<section class="card pad">
+  <h2>Waiting ({{ pending | length }})</h2>
+  {% if pending %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Sends at</th><th>Appointment</th><th>Account</th><th>To</th><th></th></tr></thead>
+    <tbody>
+    {% for i in pending %}
+    <tr>
+      <td class="nowrap"><strong>{{ i.due_local }}</strong>{% if i.status == 'sending' %}<br><span class="muted small">sending now</span>{% endif %}</td>
+      <td><strong>{{ i.label }}</strong>{% if i.number %}<br><span class="muted small">{{ i.number }}</span>{% endif %}</td>
+      <td>{{ i.account }}</td>
+      <td>{% if i.requested %}only {{ i.requested }}{% else %}everyone eligible, banned skipped{% endif %}</td>
+      <td class="nowrap">
+        {% if i.boostlingo_url %}<a class="btn ghost small" href="{{ i.boostlingo_url }}" target="_blank" rel="noopener noreferrer">Boostlingo</a>{% endif %}
+        <form method="post" action="{{ url_for('broadcast_send_now') }}" class="inline"><input type="hidden" name="id" value="{{ i.id }}"><button class="btn small" type="submit">Send now</button></form>
+        <form method="post" action="{{ url_for('broadcast_cancel') }}" class="inline"><input type="hidden" name="id" value="{{ i.id }}"><button class="btn ghost small" type="submit">Cancel</button></form>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<p class="muted">Nothing waiting. Tick "Broadcast after creating" and "Later, at" on the New appointment page, or "Later, at" in MCHD batch, to queue one.</p>{% endif %}
+</section>
+{% if groups %}
+<section class="card pad" style="margin-top:14px">
+  <h2>Groups</h2>
+  <p class="muted small">Back-to-back appointments from MCHD batch. The first is broadcast; the rest wait for whoever takes it, then are offered to them only. They go to everyone if nobody takes the first in time, or that interpreter turns them down or doesn't answer in time.</p>
+  {% for g in groups %}
+  <div class="mb-group {{ 'muted' if g.status == 'done' }}">
+    <p><strong>Group {{ g.label }}</strong> ·
+      {% if g.status == 'waiting' and g.first_due_local %}the first broadcasts at {{ g.first_due_local }}; then waiting for someone to take it (until {{ g.until_local }})
+      {% elif g.status == 'waiting' %}waiting for someone to take the first (until {{ g.until_local }})
+      {% elif g.status == 'offered' %}{{ g.who }} took the first; offering them the rest
+      {% else %}done{% if g.who %} ({{ g.who }} took the first){% endif %}{% endif %}
+      {% if g.status != 'done' %}
+      <form method="post" action="{{ url_for('broadcast_group_now') }}" class="inline"><input type="hidden" name="id" value="{{ g.id }}"><button class="btn ghost small inline" type="submit">Broadcast the rest now</button></form>
+      {% endif %}
+    </p>
+    <ul class="small">
+      <li>{{ g.first.label }} · first, {{ 'broadcast at ' + g.first_due_local if g.first_due_local else 'broadcast' }}{% if g.first_url %} · <a href="{{ g.first_url }}" target="_blank" rel="noopener noreferrer">{{ g.first.number }}</a>{% endif %}</li>
+      {% for m in g.rest %}<li>{{ m.label }} · {{ m.text }}{% if m.url %} · <a href="{{ m.url }}" target="_blank" rel="noopener noreferrer">{{ m.number }}</a>{% endif %}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+{% if done %}
+<section class="card pad" style="margin-top:14px">
+  <h2>Done</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>When</th><th>Appointment</th><th>Account</th><th>Outcome</th><th></th></tr></thead>
+    <tbody>
+    {% for i in done %}
+    <tr class="{{ 'ok' if i.status == 'sent' else 'bad' if i.status in ('failed', 'skipped') else '' }}">
+      <td class="nowrap">{{ i.done_local }}<br><span class="muted small">was due {{ i.due_local }}</span></td>
+      <td><strong>{{ i.label }}</strong>{% if i.number %}<br><span class="muted small">{{ i.number }}</span>{% endif %}</td>
+      <td>{{ i.account }}</td>
+      <td title="{{ i.names }}">{{ i.outcome }}</td>
+      <td class="nowrap">{% if i.boostlingo_url %}<a class="btn ghost small" href="{{ i.boostlingo_url }}" target="_blank" rel="noopener noreferrer">Boostlingo</a>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
