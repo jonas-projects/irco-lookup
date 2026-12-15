@@ -1,0 +1,274 @@
+{
+ "left": [],
+ "missing": [
+  "Consumer first name"
+ ],
+ "payloads": [
+  {
+   "appointmentStateId": 0,
+   "appointmentStateName": null,
+   "appointmentTypeId": 1,
+   "autoBroadcastingEnabled": null,
+   "autoConfirmConflictedEnabled": null,
+   "autoConfirmEnabled": null,
+   "bookingChannel": 1,
+   "changedCustomFieldIds": null,
+   "changedProperties": null,
+   "clientAccountId": 25491,
+   "clientCompanyId": 4424,
+   "clientCompanyName": "Example School Program",
+   "clientCompanyNotes": null,
+   "clientRequiredName": "Requester Two",
+   "consumer": null,
+   "description": "Requester: Requester Two 503-555-0102\nInterpreter please call requester at 503-555-0102 upon start time",
+   "duration": "PT1H",
+   "editableProperties": [
+    {
+     "attribute": "None",
+     "name": "AppointmentType"
+    },
+    {
+     "attribute": "None",
+     "name": "ClientCompany"
+    },
+    {
+     "attribute": "None",
+     "name": "ClientAccount"
+    },
+    {
+     "attribute": "None",
+     "name": "Subject"
+    },
+    {
+     "attribute": "None",
+     "name": "Description"
+    },
+    {
+     "attribute": "None",
+     "name": "Notes"
+    },
+    {
+     "attribute": "None",
+     "name": "LanguageFrom"
+    },
+    {
+     "attribute": "None",
+     "name": "LanguageTo"
+    },
+    {
+     "attribute": "None",
+     "name": "ServiceType"
+    },
+    {
+     "attribute": "None",
+     "name": "TranslationType"
+    },
+    {
+     "attribute": "None",
+     "name": "RecordId"
+    },
+    {
+     "attribute": "None",
+     "name": "Priority"
+    },
+    {
+     "attribute": "None",
+     "name": "InterpreterPriority"
+    },
+    {
+     "attribute": "None",
+     "name": "StartTime"
+    },
+    {
+     "attribute": "None",
+     "name": "EndTime"
+    },
+    {
+     "attribute": "None",
+     "name": "Timezone"
+    },
+    {
+     "attribute": "None",
+     "name": "RecurrenceSettings"
+    },
+    {
+     "attribute": "None",
+     "name": "Location"
+    },
+    {
+     "attribute": "None",
+     "name": "ServiceSubType"
+    },
+    {
+     "attribute": "None",
+     "name": "Consumer"
+    },
+    {
+     "attribute": "None",
+     "name": "InterpreterRateSettings"
+    },
+    {
+     "attribute": "None",
+     "name": "ClientRateSettings"
+    },
+    {
+     "attribute": "None",
+     "name": "NumberOfInterpreters"
+    },
+    {
+     "attribute": "None",
+     "name": "GenderPreference"
+    },
+    {
+     "attribute": "None",
+     "name": "AutoBroadcasting"
+    },
+    {
+     "attribute": "None",
+     "name": "AutoConfirm"
+    },
+    {
+     "attribute": "None",
+     "name": "CustomField"
+    },
+    {
+     "attribute": "None",
+     "name": "CallAppointmentPaymentSettings"
+    },
+    {
+     "attribute": "None",
+     "name": "Invitees"
+    },
+    {
+     "attribute": "None",
+     "name": "NumberOfTrainers"
+    }
+   ],
+   "endTime": "2030-01-11T03:30:00Z",
+   "fieldData": [
+    {
+     "fieldId": 1307,
+     "value": "503-555-0102"
+    },
+    {
+     "fieldId": 3300,
+     "value": [
+      6442
+     ]
+    },
+    {
+     "fieldId": 8868,
+     "value": "XX"
+    }
+   ],
+   "genderPreferenceId": 5,
+   "id": null,
+   "interpreterPriorityId": 1,
+   "interpreterSpecialPriority": null,
+   "invitees": null,
+   "invoiceBillablePartyId": null,
+   "isClientCompanyDeleted": false,
+   "isOPIInterpretation": true,
+   "isOnsiteOrThirdPartyInterpretation": false,
+   "isVRIInterpretation": false,
+   "keepConflictedInterpretersScheduled": false,
+   "languageFromId": 9,
+   "languageToId": 149,
+   "location": null,
+   "notes": null,
+   "numberOfInterpreters": 1,
+   "numberOfTrainers": 0,
+   "otherServiceSubType": null,
+   "overrideWorkflow": false,
+   "parentAppointmentId": null,
+   "priorityId": 1,
+   "qualificationRequirements": null,
+   "rateSettings": {
+    "clientOverrideRateInvoice": null,
+    "clientRateInvoiceTypeId": 1,
+    "id": 0,
+    "interpreterOverrideRateInvoice": null,
+    "interpreterRateInvoiceTypeId": 1,
+    "scheduledCallClientPaymentOption": 1,
+    "scheduledCallInterpreterPaymentOption": 1
+   },
+   "recalculateInterpreterRates": false,
+   "recordId": null,
+   "recurrenceSettings": null,
+   "scheduledCallClientPaymentOptionSystemSetting": null,
+   "scheduledCallInterpreterPaymentOptionSystemSetting": null,
+   "serviceSubTypeId": null,
+   "serviceTypeId": 20,
+   "specialPriority": null,
+   "startTime": "2030-01-11T02:30:00Z",
+   "subject": "Telephonic for a call to arrange a home visit | Interpreter please call requester at 503-555-0102 upon start time | Reminder Call Needed 1 day before meeting",
+   "suggestedClientPriorityId": null,
+   "suggestedInterpreterPriorityId": null,
+   "timezone": "America/Denver",
+   "trainingFieldPolicyId": null,
+   "translationTypeId": 3
+  }
+ ],
+ "query": [
+  [
+   "account",
+   "4424"
+  ],
+  [
+   "comm",
+   "opi"
+  ],
+  [
+   "lang_to",
+   "149"
+  ],
+  [
+   "lang_from",
+   "9"
+  ],
+  [
+   "interpreters",
+   "1"
+  ],
+  [
+   "requester",
+   "25491"
+  ],
+  [
+   "subject",
+   "Telephonic for a call to arrange a home visit | Interpreter please call requester at 503-555-0102 upon start time | Reminder Call Needed 1 day before meeting"
+  ],
+  [
+   "description",
+   "Requester: Requester Two 503-555-0102\nInterpreter please call requester at 503-555-0102 upon start time"
+  ],
+  [
+   "dates",
+   "2030-01-10"
+  ],
+  [
+   "start",
+   "19:30"
+  ],
+  [
+   "end",
+   "20:30"
+  ],
+  [
+   "time_mode",
+   "end"
+  ],
+  [
+   "tz",
+   "America/Denver"
+  ],
+  [
+   "cf_1307",
+   "503-555-0102"
+  ],
+  [
+   "cf_3300",
+   "6442"
+  ]
+ ]
+}

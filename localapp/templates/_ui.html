@@ -1,0 +1,65 @@
+{#- Building blocks every page shares. A page imports what it needs:
+
+       {% from "_ui.html" import page_header, pill, state_pill, notice, fold, empty %}
+
+   Their styles are the components part of static/site.css. A block that is missing is added here and there,
+   never styled inside one page. -#}
+
+{#- The compact band at the top of a page: the title, a line of help, and the page's main actions.
+
+       {% call page_header("Saved", "Every appointment created from this computer.") %}
+         <a class="btn ghost small" href="…">New appointment</a>
+       {% endcall %}
+
+    Without actions:  {{ page_header("Table from image", "Paste a screenshot …") }}
+    kicker: a few words above the title (what kind of page this is), when the title is a value. -#}
+{% macro page_header(title, lead="", kicker="") -%}
+<section class="page-head">
+  <div class="wrap">
+    <div class="page-head-row">
+      <div class="page-head-text">
+        {%- if kicker %}
+        <p class="kicker">{{ kicker }}</p>
+        {%- endif %}
+        <h1>{{ title }}</h1>
+        {%- if lead %}
+        <p class="lead">{{ lead }}</p>
+        {%- endif %}
+      </div>
+      {%- if caller %}
+      <div class="actions">{{ caller() }}</div>
+      {%- endif %}
+    </div>
+  </div>
+</section>
+{%- endmacro %}
+
+{#- A pill: a few words on a colour. kind: "" (grey), info, ok, warn, bad, quiet. -#}
+{% macro pill(text, kind="", title="") -%}
+<span class="pill{{ ' ' ~ kind if kind }}"{% if title %} title="{{ title }}"{% endif %}>{{ text }}</span>
+{%- endmacro %}
+
+{#- An appointment's state as Boostlingo names it, on that state's colour. The word is always shown.
+    state: Boostlingo's appointment state number (1 Draft approval ... 9 Archived). -#}
+{% macro state_pill(state, name) -%}
+{%- set kind = {1: "new", 2: "new", 3: "broadcast", 4: "confirm", 5: "scheduled", 6: "scheduled", 7: "done", 8: "canceled", 9: "done"}.get(state, "") -%}
+<span class="pill{{ ' state-' ~ kind if kind }}">{{ name }}</span>
+{%- endmacro %}
+
+{#- A notice box. kind: "" (for your information), ok, warn, bad. Its first words say what kind it is. -#}
+{% macro notice(text, kind="") -%}
+<p class="notice{{ ' ' ~ kind if kind }}"{% if kind in ('warn', 'bad') %} role="alert"{% endif %}>{{ text }}</p>
+{%- endmacro %}
+
+{#- Something to read once, folded away:  {% call fold("How this page works") %}<p>…</p>{% endcall %} -#}
+{% macro fold(summary, card=true, open=false) -%}
+<details class="fold{{ ' card' if card }}"{{ ' open' if open }}>
+  <summary>{{ summary }}</summary>
+  <div class="fold-body">{{ caller() }}</div>
+</details>
+{%- endmacro %}
+
+{#- What a list says when it has nothing in it. -#}
+{% macro empty(text) -%}
+<p class="empty">{{ text }}</p>
+{%- endmacro %}

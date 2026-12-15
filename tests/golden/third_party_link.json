@@ -1,0 +1,301 @@
+{
+ "left": [],
+ "missing": [],
+ "payloads": [
+  {
+   "appointmentStateId": 0,
+   "appointmentStateName": null,
+   "appointmentTypeId": 1,
+   "autoBroadcastingEnabled": null,
+   "autoConfirmConflictedEnabled": null,
+   "autoConfirmEnabled": null,
+   "bookingChannel": 1,
+   "changedCustomFieldIds": null,
+   "changedProperties": null,
+   "clientAccountId": 552403,
+   "clientCompanyId": 4424,
+   "clientCompanyName": "Example School Program",
+   "clientCompanyNotes": null,
+   "clientRequiredName": "Requester One",
+   "consumer": {
+    "birthDate": null,
+    "canContact": false,
+    "companyAccountId": 4424,
+    "consumerTypeId": 2,
+    "email": null,
+    "employer": null,
+    "firstName": "Alex Example and Sam Example",
+    "genderId": null,
+    "id": 0,
+    "incidentDate": null,
+    "isPublic": false,
+    "lastName": null,
+    "mobilePhone": null,
+    "mrn": null,
+    "phone": null,
+    "pmi": null
+   },
+   "description": "Requester: Requester One 503-555-0101\nMeeting link: https://zoom.us/j/0000000000",
+   "duration": "PT1H",
+   "editableProperties": [
+    {
+     "attribute": "None",
+     "name": "AppointmentType"
+    },
+    {
+     "attribute": "None",
+     "name": "ClientCompany"
+    },
+    {
+     "attribute": "None",
+     "name": "ClientAccount"
+    },
+    {
+     "attribute": "None",
+     "name": "Subject"
+    },
+    {
+     "attribute": "None",
+     "name": "Description"
+    },
+    {
+     "attribute": "None",
+     "name": "Notes"
+    },
+    {
+     "attribute": "None",
+     "name": "LanguageFrom"
+    },
+    {
+     "attribute": "None",
+     "name": "LanguageTo"
+    },
+    {
+     "attribute": "None",
+     "name": "ServiceType"
+    },
+    {
+     "attribute": "None",
+     "name": "TranslationType"
+    },
+    {
+     "attribute": "None",
+     "name": "RecordId"
+    },
+    {
+     "attribute": "None",
+     "name": "Priority"
+    },
+    {
+     "attribute": "None",
+     "name": "InterpreterPriority"
+    },
+    {
+     "attribute": "None",
+     "name": "StartTime"
+    },
+    {
+     "attribute": "None",
+     "name": "EndTime"
+    },
+    {
+     "attribute": "None",
+     "name": "Timezone"
+    },
+    {
+     "attribute": "None",
+     "name": "RecurrenceSettings"
+    },
+    {
+     "attribute": "None",
+     "name": "Location"
+    },
+    {
+     "attribute": "None",
+     "name": "ServiceSubType"
+    },
+    {
+     "attribute": "None",
+     "name": "Consumer"
+    },
+    {
+     "attribute": "None",
+     "name": "InterpreterRateSettings"
+    },
+    {
+     "attribute": "None",
+     "name": "ClientRateSettings"
+    },
+    {
+     "attribute": "None",
+     "name": "NumberOfInterpreters"
+    },
+    {
+     "attribute": "None",
+     "name": "GenderPreference"
+    },
+    {
+     "attribute": "None",
+     "name": "AutoBroadcasting"
+    },
+    {
+     "attribute": "None",
+     "name": "AutoConfirm"
+    },
+    {
+     "attribute": "None",
+     "name": "CustomField"
+    },
+    {
+     "attribute": "None",
+     "name": "CallAppointmentPaymentSettings"
+    },
+    {
+     "attribute": "None",
+     "name": "Invitees"
+    },
+    {
+     "attribute": "None",
+     "name": "NumberOfTrainers"
+    }
+   ],
+   "endTime": "2030-01-10T00:00:00Z",
+   "fieldData": [
+    {
+     "fieldId": 1307,
+     "value": "503-555-0101"
+    },
+    {
+     "fieldId": 9230,
+     "value": "https://zoom.us/j/0000000000"
+    },
+    {
+     "fieldId": 3300,
+     "value": [
+      6444
+     ]
+    },
+    {
+     "fieldId": 8868,
+     "value": "XX"
+    }
+   ],
+   "genderPreferenceId": 5,
+   "id": null,
+   "interpreterPriorityId": 1,
+   "interpreterSpecialPriority": null,
+   "invitees": null,
+   "invoiceBillablePartyId": null,
+   "isClientCompanyDeleted": false,
+   "isOPIInterpretation": false,
+   "isOnsiteOrThirdPartyInterpretation": true,
+   "isVRIInterpretation": false,
+   "keepConflictedInterpretersScheduled": false,
+   "languageFromId": 9,
+   "languageToId": 32,
+   "location": null,
+   "notes": null,
+   "numberOfInterpreters": 1,
+   "numberOfTrainers": 0,
+   "otherServiceSubType": null,
+   "overrideWorkflow": false,
+   "parentAppointmentId": null,
+   "priorityId": 1,
+   "qualificationRequirements": null,
+   "rateSettings": null,
+   "recalculateInterpreterRates": false,
+   "recordId": null,
+   "recurrenceSettings": null,
+   "scheduledCallClientPaymentOptionSystemSetting": null,
+   "scheduledCallInterpreterPaymentOptionSystemSetting": null,
+   "serviceSubTypeId": null,
+   "serviceTypeId": 20,
+   "specialPriority": null,
+   "startTime": "2030-01-09T23:00:00Z",
+   "subject": "Zoom: **LINK in description** (only use this link) | a parent meeting | Requested: Sam | Reminder Call Needed 1 day before meeting",
+   "suggestedClientPriorityId": null,
+   "suggestedInterpreterPriorityId": null,
+   "timezone": "America/Los_Angeles",
+   "trainingFieldPolicyId": null,
+   "translationTypeId": 9
+  }
+ ],
+ "query": [
+  [
+   "account",
+   "4424"
+  ],
+  [
+   "comm",
+   "third"
+  ],
+  [
+   "lang_to",
+   "32"
+  ],
+  [
+   "lang_from",
+   "9"
+  ],
+  [
+   "broadcast",
+   "1"
+  ],
+  [
+   "requested",
+   "Sam Sample"
+  ],
+  [
+   "interpreters",
+   "1"
+  ],
+  [
+   "requester",
+   "552403"
+  ],
+  [
+   "subject",
+   "Zoom: **LINK in description** (only use this link) | a parent meeting | Requested: Sam | Reminder Call Needed 1 day before meeting"
+  ],
+  [
+   "description",
+   "Requester: Requester One 503-555-0101\nMeeting link: https://zoom.us/j/0000000000"
+  ],
+  [
+   "dates",
+   "2030-01-09"
+  ],
+  [
+   "start",
+   "15:00"
+  ],
+  [
+   "end",
+   "16:00"
+  ],
+  [
+   "time_mode",
+   "end"
+  ],
+  [
+   "consumer_type",
+   "2"
+  ],
+  [
+   "c_first",
+   "Alex Example and Sam Example"
+  ],
+  [
+   "cf_1307",
+   "503-555-0101"
+  ],
+  [
+   "cf_9230",
+   "https://zoom.us/j/0000000000"
+  ],
+  [
+   "cf_3300",
+   "6444"
+  ]
+ ]
+}

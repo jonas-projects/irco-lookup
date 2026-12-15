@@ -202,7 +202,7 @@
     const gsel = el("select", { onchange: (e) => { r.gender = e.target.value; replan(i); } }, GENDERS.map((g) => el("option", { value: g, text: g || "No preference", selected: (b.gender || "") === g })));
     grid.append(el("label", {}, el("span", { text: "Gender" }), gsel));
     grid.append(el("label", {}, el("span", { text: "Requested interpreter" }),
-      el("input", { type: "text", value: r.requested || "", placeholder: "Name, to offer it only to them", onchange: (e) => { r.requested = e.target.value; replan(i); } })));
+      el("input", { type: "text", value: r.requested || "", placeholder: "Full name: offered to them first, or only (by language)", onchange: (e) => { r.requested = e.target.value; replan(i); } })));
     const csel = el("select", { onchange: (e) => { r.coverage_override = e.target.value; replan(i); } },
       [["", "From HealthTrio"], ["COA", "CareOregon Networks"], ["MCHD", "Multco Health Division"]].map(([v, t]) => el("option", { value: v, text: t, selected: (r.coverage_override || "") === v })));
     grid.append(el("label", {}, el("span", { text: "Book on" }), csel));
@@ -293,18 +293,18 @@
     if (data.error) { stepStatus.textContent = data.error; return; }
     const dupes = $("mb-dupes"); dupes.replaceChildren();
     if (data.needs_ack) {
-      stepStatus.textContent = "Some may already be in Boostlingo. Look them over, untick any that are, then create.";
-      dupes.append(el("section", { class: "card pad mb-dupe-card" }, el("h2", { text: "Possible duplicates" }),
+      stepStatus.textContent = "Some are already in Boostlingo: same MRN, same start and end. Untick those, then create.";
+      dupes.append(el("section", { class: "card pad mb-dupe-card" }, el("h2", { text: "Possible duplicates" }), el("p", { class: "muted small", text: "Appointments on any account with the same MRN and the same start and end time." }),
         data.duplicates.map((g) => el("div", { class: "mb-dupe" }, el("p", {}, el("strong", { text: g.label })),
           el("ul", {}, g.matches.slice(0, 6).map((m) => el("li", { class: m.likely ? "mb-bad" : "" },
-            el("a", { href: m.boostlingo_url, target: "_blank", rel: "noopener", text: `#${m.number}` }), ` ${m.time}–${m.end_time} · ${m.language} · ${m.subject} · ${m.status}`))))),
+            el("a", { href: m.boostlingo_url, target: "_blank", rel: "noopener", text: `#${m.number}` }), ` ${m.time}–${m.end_time} · ${m.account} · ${m.language} · ${m.subject} · ${m.status}`))))),
         el("div", { class: "actions" }, el("button", { type: "button", class: "btn small", text: "Create anyway", onclick: () => { dupes.replaceChildren(); save(true); } }))));
       return;
     }
     const out = $("mb-results");
     out.replaceChildren(el("section", { class: "card pad" }, el("h2", { text: "Created" }),
       el("ul", {}, (data.results || []).map((r) => el("li", { class: r.ok ? "" : "mb-bad" }, r.ok ? el("a", { href: r.boostlingo_url, target: "_blank", rel: "noopener", text: `#${r.number || r.id}` }) : "Not created",
-        ` ${r.label}`, r.ok && r.broadcast ? ` · ${!r.broadcast.ok ? r.broadcast.error : r.broadcast.scheduled ? `broadcast scheduled for ${r.broadcast.due}${r.broadcast.requested ? `, only to ${r.broadcast.requested}` : ""} (see Broadcasts)` : `broadcast to ${r.broadcast.sent}`}` : "",
+        ` ${r.label}`, r.ok && r.broadcast ? ` · ${r.broadcast.said ? r.broadcast.said : !r.broadcast.ok ? r.broadcast.error : r.broadcast.scheduled ? `broadcast scheduled for ${r.broadcast.due} (see Broadcasts)` : `broadcast to ${r.broadcast.sent}`}` : "",
         r.ok && r.held ? ` · group ${r.group}: held for whoever takes the first (see Broadcasts)` : "", r.ok ? "" : ` · ${r.error}`))),
       (data.skipped || []).length ? el("p", { class: "muted small", text: `Skipped ${data.skipped.length}: ${data.skipped.map((s) => s.label + " (" + s.error + ")").join("; ")}` }) : null));
     const done = new Set((data.results || []).filter((r) => r.ok).map((r) => r.label));

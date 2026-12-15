@@ -147,8 +147,9 @@ def query_from_payload(items: list[dict]) -> tuple[dict, list[str]]:
         elif loc.get("displayName") or loc.get("name"):
             q["place_q"] = _text(loc.get("displayName") or loc.get("name"))
             notes.append("The location had no saved-location or place id; pick it again from the suggestions.")
-        if loc.get("suite"):
-            q["suite"] = _text(loc["suite"])
+        unit = loc.get("addressLine2") or loc.get("suite")   # the second line; a payload copied before 2026-12-08 has it in "suite"
+        if unit:
+            q["suite"] = _text(unit)
 
     c = p.get("consumer") or {}
     if isinstance(c, dict) and c:
@@ -196,17 +197,18 @@ def query_from_payload(items: list[dict]) -> tuple[dict, list[str]]:
 
     # Further payloads: rows that differ in date, time or language
     rows = {"b_dates": [], "b_start": [], "b_end": [], "b_duration": [], "b_lang_to": [], "b_copies": []}
-    copies = 1
+    on_date = {d: 1 for d in dates}   # how many identical appointments each date of the first booking carries
     for extra in items[1:]:
         s, e = _local(extra.get("startTime"), tz), _local(extra.get("endTime"), tz)
         if not s:
             continue
         if s.date().isoformat() in dates and s.strftime("%H:%M") == (start.strftime("%H:%M") if start else "") and extra.get("languageToId") == p.get("languageToId"):
-            copies += 1  # an identical appointment: another copy of the first booking
+            on_date[s.date().isoformat()] += 1  # an identical appointment: another copy of the first booking on that date
             continue
         same_time = start and s.strftime("%H:%M") == start.strftime("%H:%M") and (not e or not end or e.strftime("%H:%M") == end.strftime("%H:%M"))
         if same_time and extra.get("languageToId") == p.get("languageToId"):
             dates.append(s.date().isoformat())  # same booking on another day
+            on_date[s.date().isoformat()] = 1
             continue
         rows["b_dates"].append(s.date().isoformat())
         rows["b_start"].append(s.strftime("%H:%M") if s.strftime("%H:%M") in newform.TIME_VALUES else "")
@@ -218,6 +220,10 @@ def query_from_payload(items: list[dict]) -> tuple[dict, list[str]]:
             notes.append(f"Row for {s.date().isoformat()}: its start time isn't on a 5-minute mark; set it by hand.")
     if dates:
         q["dates"] = ",".join(sorted(set(dates)))
+    # Copies are per date in the form: two interpreters on each of three dates is 2, not the six payloads counted up.
+    copies = max(on_date.values(), default=1)
+    if len(set(on_date.values())) > 1:
+        notes.append(f"The dates don't all carry the same number of identical appointments; the form books {copies} on each. Check the bookings list.")
     if copies > 1:
         q["copies"] = copies
     if rows["b_dates"]:

@@ -1,0 +1,353 @@
+{
+ "left": [
+  "Subject has a travel pay prefix, but the account notes don't mention travel; remove it unless agreed"
+ ],
+ "missing": [],
+ "payloads": [
+  {
+   "appointmentStateId": 0,
+   "appointmentStateName": null,
+   "appointmentTypeId": 2,
+   "autoBroadcastingEnabled": null,
+   "autoConfirmConflictedEnabled": null,
+   "autoConfirmEnabled": null,
+   "bookingChannel": 1,
+   "changedCustomFieldIds": null,
+   "changedProperties": null,
+   "clientAccountId": 552403,
+   "clientCompanyId": 4424,
+   "clientCompanyName": "Example School Program",
+   "clientCompanyNotes": null,
+   "clientRequiredName": "Requester One",
+   "consumer": {
+    "birthDate": "2015-03-04T00:00:00Z",
+    "canContact": false,
+    "companyAccountId": 4424,
+    "consumerTypeId": 6,
+    "email": null,
+    "employer": null,
+    "firstName": "Alex",
+    "genderId": null,
+    "id": 0,
+    "incidentDate": null,
+    "isPublic": false,
+    "lastName": "Example",
+    "mobilePhone": null,
+    "mrn": "000123",
+    "phone": "+15035550142",
+    "pmi": null
+   },
+   "description": "Requester: Requester One 503-555-0101\n\nNotes:\n- Park behind the building.",
+   "duration": "PT1H30M",
+   "editableProperties": [
+    {
+     "attribute": "None",
+     "name": "AppointmentType"
+    },
+    {
+     "attribute": "None",
+     "name": "ClientCompany"
+    },
+    {
+     "attribute": "None",
+     "name": "ClientAccount"
+    },
+    {
+     "attribute": "None",
+     "name": "Subject"
+    },
+    {
+     "attribute": "None",
+     "name": "Description"
+    },
+    {
+     "attribute": "None",
+     "name": "Notes"
+    },
+    {
+     "attribute": "None",
+     "name": "LanguageFrom"
+    },
+    {
+     "attribute": "None",
+     "name": "LanguageTo"
+    },
+    {
+     "attribute": "None",
+     "name": "ServiceType"
+    },
+    {
+     "attribute": "None",
+     "name": "TranslationType"
+    },
+    {
+     "attribute": "None",
+     "name": "RecordId"
+    },
+    {
+     "attribute": "None",
+     "name": "Priority"
+    },
+    {
+     "attribute": "None",
+     "name": "InterpreterPriority"
+    },
+    {
+     "attribute": "None",
+     "name": "StartTime"
+    },
+    {
+     "attribute": "None",
+     "name": "EndTime"
+    },
+    {
+     "attribute": "None",
+     "name": "Timezone"
+    },
+    {
+     "attribute": "None",
+     "name": "RecurrenceSettings"
+    },
+    {
+     "attribute": "None",
+     "name": "Location"
+    },
+    {
+     "attribute": "None",
+     "name": "ServiceSubType"
+    },
+    {
+     "attribute": "None",
+     "name": "Consumer"
+    },
+    {
+     "attribute": "None",
+     "name": "InterpreterRateSettings"
+    },
+    {
+     "attribute": "None",
+     "name": "ClientRateSettings"
+    },
+    {
+     "attribute": "None",
+     "name": "NumberOfInterpreters"
+    },
+    {
+     "attribute": "None",
+     "name": "GenderPreference"
+    },
+    {
+     "attribute": "None",
+     "name": "AutoBroadcasting"
+    },
+    {
+     "attribute": "None",
+     "name": "AutoConfirm"
+    },
+    {
+     "attribute": "None",
+     "name": "CustomField"
+    },
+    {
+     "attribute": "None",
+     "name": "CallAppointmentPaymentSettings"
+    },
+    {
+     "attribute": "None",
+     "name": "Invitees"
+    },
+    {
+     "attribute": "None",
+     "name": "NumberOfTrainers"
+    }
+   ],
+   "endTime": "2030-01-08T22:30:00Z",
+   "fieldData": [
+    {
+     "fieldId": 1307,
+     "value": "503-555-0101"
+    },
+    {
+     "fieldId": 3300,
+     "value": [
+      6444
+     ]
+    },
+    {
+     "fieldId": 1309,
+     "value": "EX-100"
+    },
+    {
+     "fieldId": 8868,
+     "value": "XX"
+    }
+   ],
+   "genderPreferenceId": 4,
+   "id": null,
+   "interpreterPriorityId": 1,
+   "interpreterSpecialPriority": null,
+   "invitees": null,
+   "invoiceBillablePartyId": null,
+   "isClientCompanyDeleted": false,
+   "isOPIInterpretation": false,
+   "isOnsiteOrThirdPartyInterpretation": true,
+   "isVRIInterpretation": false,
+   "keepConflictedInterpretersScheduled": false,
+   "languageFromId": 9,
+   "languageToId": 41,
+   "location": {
+    "addressLine1": "200 Example Ave",
+    "addressLine2": "Room 12",
+    "city": "Gresham",
+    "companyAccountLocationId": null,
+    "companyAccountLocationName": null,
+    "countryId": 185,
+    "displayName": "200 Example Ave, Gresham, OR 97030, USA",
+    "isUsa": true,
+    "latitude": 45.5,
+    "longitude": -122.43,
+    "name": "200 Example Ave",
+    "placeId": "fake-place-1",
+    "state": "OR",
+    "streetAddress": "200 Example Ave, Gresham, OR 97030, USA",
+    "suite": null,
+    "zipCode": "97030",
+    "zoneId": null
+   },
+   "notes": "Travel: 28 min x 2 = 56 min, 1 hr minimum.",
+   "numberOfInterpreters": 1,
+   "numberOfTrainers": 0,
+   "otherServiceSubType": null,
+   "overrideWorkflow": false,
+   "parentAppointmentId": null,
+   "priorityId": 1,
+   "qualificationRequirements": null,
+   "rateSettings": null,
+   "recalculateInterpreterRates": false,
+   "recordId": null,
+   "recurrenceSettings": null,
+   "scheduledCallClientPaymentOptionSystemSetting": null,
+   "scheduledCallInterpreterPaymentOptionSystemSetting": null,
+   "serviceSubTypeId": null,
+   "serviceTypeId": 20,
+   "specialPriority": null,
+   "startTime": "2030-01-08T21:00:00Z",
+   "subject": "+$1hr Travel Pay | In person Simultaneous at Example Hall for a workshop | No Reminder Call Needed",
+   "suggestedClientPriorityId": null,
+   "suggestedInterpreterPriorityId": null,
+   "timezone": "America/Los_Angeles",
+   "trainingFieldPolicyId": null,
+   "translationTypeId": 4
+  }
+ ],
+ "query": [
+  [
+   "account",
+   "4424"
+  ],
+  [
+   "comm",
+   "onsite"
+  ],
+  [
+   "onsite_type",
+   "4"
+  ],
+  [
+   "lang_to",
+   "41"
+  ],
+  [
+   "lang_from",
+   "9"
+  ],
+  [
+   "gender",
+   "4"
+  ],
+  [
+   "appointment_type",
+   "2"
+  ],
+  [
+   "interpreters",
+   "1"
+  ],
+  [
+   "requester",
+   "552403"
+  ],
+  [
+   "subject",
+   "+$1hr Travel Pay | In person Simultaneous at Example Hall for a workshop | No Reminder Call Needed"
+  ],
+  [
+   "description",
+   "Requester: Requester One 503-555-0101\n\nNotes:\n- Park behind the building."
+  ],
+  [
+   "notes",
+   "Travel: 28 min x 2 = 56 min, 1 hr minimum."
+  ],
+  [
+   "suite",
+   "Room 12"
+  ],
+  [
+   "dates",
+   "2030-01-08"
+  ],
+  [
+   "start",
+   "13:00"
+  ],
+  [
+   "duration",
+   "01:30"
+  ],
+  [
+   "time_mode",
+   "duration"
+  ],
+  [
+   "place_q",
+   "200 Example Ave, Gresham, OR 97030, USA"
+  ],
+  [
+   "place",
+   "google:fake-place-1"
+  ],
+  [
+   "consumer_type",
+   "6"
+  ],
+  [
+   "c_first",
+   "Alex"
+  ],
+  [
+   "c_last",
+   "Example"
+  ],
+  [
+   "c_phone",
+   "503-555-0142"
+  ],
+  [
+   "c_mrn",
+   "000123"
+  ],
+  [
+   "c_dob",
+   "2015-03-04"
+  ],
+  [
+   "cf_1307",
+   "503-555-0101"
+  ],
+  [
+   "cf_1309",
+   "EX-100"
+  ]
+ ]
+}

@@ -1,19 +1,21 @@
 {% extends "base.html" %}
+{% from "_ui.html" import page_header %}
 {% block title %}OHP check – IRCO lookup{% endblock %}
 {% block wrap %}wide{% endblock %}
-{% block hero %}
-<section class="hero day-hero">
-  <div class="wrap wide">
-    <p class="eyebrow">CareOregon coverage</p>
-    <h1>OHP <span class="accent">check</span></h1>
-    <p class="lead">A list of member IDs, each looked up in HealthTrio: name, effective dates, birth date, member ID, product and benefit plan, filled into the team's workbook on its second sheet. Upload the workbook (IDs in column A of the first sheet) or paste the IDs. HealthTrio must be signed in; the check runs in the background and carries on after a restart or a new sign-in.</p>
-  </div>
-</section>
+{% block header %}
+{{ page_header("OHP check", "A list of member IDs, each looked up in HealthTrio and filled into the team's workbook. HealthTrio must be signed in; the check runs in the background.") }}
 {% endblock %}
 {% block content %}
+<details class="fold card">
+  <summary>What the check does</summary>
+  <div class="fold-body">
+    <p>Each member ID is looked up in HealthTrio: name, effective dates, birth date, member ID, product and benefit plan, filled into the team's workbook on its second sheet. Upload the workbook (IDs in column A of the first sheet) or paste the IDs.</p>
+    <p>The check runs in the background and carries on after a restart or a new sign-in.</p>
+  </div>
+</details>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 <section class="card pad">
-  <form method="post" action="{{ url_for('ohp_start') }}" enctype="multipart/form-data" class="form-grid">
+  <form method="post" action="{{ url_for('ohp.start') }}" enctype="multipart/form-data" class="form-grid">
     <label class="field"><span>Workbook (.xlsx)</span><input type="file" name="workbook" accept=".xlsx"></label>
     <label class="field"><span>Or paste member IDs</span><textarea name="ids" rows="4" placeholder="YD101I3Y VE101S8L ..."></textarea></label>
     <label class="field"><span>Coverage as of</span><input type="date" name="asof" value="{{ today }}"></label>
@@ -27,12 +29,12 @@
   <h2>{{ j.name }} <span class="muted small">as of {{ j.asof }} · started {{ j.created[:16].replace('T', ' ') }}</span></h2>
   <p class="small"><span class="pill status ohp-state">{{ j.state }}</span> <span class="ohp-progress">{{ j.done }} of {{ j.rows_total }} checked</span>{% if j.active is defined %} · <span class="ohp-active">{{ j.active }} active</span>{% endif %}
     <span class="ohp-note muted">{{ j.note }}</span></p>
-  <div class="progress"><div class="progress-bar" style="width: {{ (100 * j.done // j.rows_total) if j.rows_total else 0 }}%"></div></div>
+  <progress class="progress" max="{{ j.rows_total or 1 }}" value="{{ j.done if j.rows_total else 0 }}">{{ j.done }} of {{ j.rows_total }}</progress>
   <div class="actions">
-    {% if j.state in ('ready', 'paused', 'stopped') %}<form method="post" action="{{ url_for('ohp_run') }}" class="inline"><input type="hidden" name="job" value="{{ j.id }}"><button class="btn small" type="submit">{{ 'Start' if j.state == 'ready' else 'Continue' }}</button></form>{% endif %}
-    {% if j.state == 'running' %}<form method="post" action="{{ url_for('ohp_stop') }}" class="inline"><input type="hidden" name="job" value="{{ j.id }}"><button class="btn ghost small" type="submit">Stop</button></form>{% endif %}
-    {% if j.done %}<a class="btn ghost small" href="{{ url_for('ohp_download', job=j.id) }}">Download the workbook</a>{% endif %}
-    <form method="post" action="{{ url_for('ohp_delete') }}" class="inline"><input type="hidden" name="job" value="{{ j.id }}"><button class="btn ghost small" type="submit" title="Removes this check and its workbook from this computer">Delete</button></form>
+    {% if j.state in ('ready', 'paused', 'stopped') %}<form method="post" action="{{ url_for('ohp.run') }}" class="inline"><input type="hidden" name="job" value="{{ j.id }}"><button class="btn small" type="submit">{{ 'Start' if j.state == 'ready' else 'Continue' }}</button></form>{% endif %}
+    {% if j.state == 'running' %}<form method="post" action="{{ url_for('ohp.stop') }}" class="inline"><input type="hidden" name="job" value="{{ j.id }}"><button class="btn ghost small" type="submit">Stop</button></form>{% endif %}
+    {% if j.done %}<a class="btn ghost small" href="{{ url_for('ohp.download', job=j.id) }}">Download the workbook</a>{% endif %}
+    <form method="post" action="{{ url_for('ohp.delete') }}" class="inline"><input type="hidden" name="job" value="{{ j.id }}"><button class="btn ghost small" type="submit" title="Removes this check and its workbook from this computer">Delete</button></form>
   </div>
 </section>
 {% endfor %}

@@ -1,14 +1,9 @@
 {% extends "base.html" %}
+{% from "_ui.html" import page_header %}
 {% block title %}MCHD batch – IRCO lookup{% endblock %}
 {% block wrap %}wide{% endblock %}
-{% block hero %}
-<section class="hero day-hero">
-  <div class="wrap wide">
-    <p class="eyebrow">County interpreter report to Boostlingo</p>
-    <h1>MCHD <span class="accent">batch</span></h1>
-    <p class="lead">Drop the county's Interpreter Scheduling report (screenshots or PDFs). Each appointment's coverage is checked in HealthTrio, then the ones with no problems are created in Boostlingo and broadcast, after you confirm.</p>
-  </div>
-</section>
+{% block header %}
+{{ page_header("MCHD batch", "Drop the county's Interpreter Scheduling report (screenshots or PDFs). Each appointment's coverage is checked in HealthTrio, then the ones with no problems are created in Boostlingo and broadcast, after you confirm.") }}
 {% endblock %}
 {% block content %}
 <section class="card pad ts-drop" id="mb-drop" tabindex="0" aria-label="Drop or paste the report here">
@@ -42,7 +37,7 @@
       <label class="choice"><input type="radio" name="mb_broadcast_when" value="now" checked> Right after creating</label>
       <label class="choice"><input type="radio" name="mb_broadcast_when" value="later"> Later, at</label>
       <input type="datetime-local" id="mb-broadcast-at" value="{{ broadcast_at }}" step="300" aria-label="Broadcast time">
-      <span class="hint">Sent by IRCO lookup while it's running (see Broadcasts in the header); closed at the time, it sends as soon as it starts again. A time that has passed becomes the next {{ broadcast_hour }}:00 AM. A group's first appointment is broadcast then, and its 10-minute wait starts then.</span>
+      <span class="hint">Sent by IRCO lookup while it's running (see Broadcasts in the header); closed at the time, it sends as soon as it starts again. A time that has passed becomes the next {{ broadcast_hour }}:00 AM. A group's first appointment is broadcast then, and its 10-minute wait starts then. The batch's broadcasts are queued {{ broadcast_gap }} apart, earliest visit first, so they don't all go out at once.</span>
     </div>
     <div class="actions">
       <button type="button" class="btn ghost small" id="mb-groups">Suggest groups</button>

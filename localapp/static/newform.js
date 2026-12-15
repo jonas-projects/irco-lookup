@@ -17,6 +17,7 @@
   var controller = null;
   var timer = null;
   var lastEdited = null;
+  var invalidFields = {};   // field name -> true while the server says its value can't be saved
 
   function setStatus(text, isError) {
     if (!status) return;
@@ -70,6 +71,7 @@
       else {
         var controls = el.querySelectorAll("input[name], select[name], textarea[name]");
         filled = Array.prototype.some.call(controls, function (c) { return c.type !== "hidden" || c.classList.contains("dates-value") ? !!String(c.value).trim() : false; });
+        if (invalidFields[key]) filled = false;   // something is typed, but the server won't take it (a phone box holding other text)
       }
       el.classList.toggle("attn-filled", filled);
       el.classList.toggle("attn-empty", !filled);
@@ -149,6 +151,41 @@
     var locLabel = byId("loc_label"), placeWhere = byId("place_where");
     if (locLabel && data.loc_label) locLabel.textContent = data.loc_label;
     if (placeWhere) placeWhere.textContent = data.where || "";
+    // A unit the server took out of the address text belongs in the box, so the box shows what will be saved
+    var suiteBox = byId("suite");
+    if (suiteBox && data.suite && !suiteBox.value.trim() && document.activeElement !== suiteBox) {
+      suiteBox.value = data.suite;
+      noteSuite("“" + data.suite + "” was taken from the address. Check it.");
+    }
+
+    // A requested interpreter: what is usual for the language, and what will happen
+    if (data.requested_mode) requestedMode = data.requested_mode;
+    var usual = byId("requested_default");
+    if (usual && data.requested_default) usual.textContent = data.requested_default === "only" ? "only them" : "them first";
+    // How long the requested interpreter has it to themselves: by how far ahead the booking is
+    var waits = byId("requested_hours");
+    if (data.requested_hours) {
+      if (waits) waits.textContent = data.requested_hours;
+      if (saveBcWho) saveBcWho.setAttribute("data-hours", data.requested_hours);
+    }
+    if (data.broadcast_all && saveBcWho) saveBcWho.setAttribute("data-all", data.broadcast_all);   // a gender required or preferred
+    syncBroadcastNote();
+
+    // What the subject and description still lack (the requester's phone, who calls whom on a telephonic job): offer it
+    form.setAttribute("data-fix-subject", data.fix_subject || "");
+    form.setAttribute("data-fix-description", data.fix_description || "");
+    var toDescription = byId("phone_to_description"), fixNote = byId("fix_note");
+    if (toDescription) toDescription.hidden = !(data.fix_subject || data.fix_description);
+    if (fixNote) fixNote.textContent = data.fix_note || "";
+
+    // Answers the server won't save as they are (the phone question holding something else)
+    invalidFields = {};
+    (data.invalid || []).forEach(function (name) { invalidFields[name] = true; });
+    Array.prototype.forEach.call(form.querySelectorAll("input[data-phone]"), function (input) {
+      var error = byId(input.id + "_error");
+      if (error) error.hidden = !invalidFields[input.name];
+      input.setAttribute("aria-invalid", invalidFields[input.name] ? "true" : "false");
+    });
 
     // Duration and end time follow each other: whichever was edited last wins, the other is refilled
     setTimeField("end", data.end);
@@ -326,7 +363,8 @@
     lastEdited = el.name;
     noteTimeEdit(el.name);
     updateAttention();
-    var typing = el.tagName === "INPUT" && (el.type === "text" || el.type === "search" || el.type === "number") || el.tagName === "TEXTAREA";
+    var typing = el.tagName === "INPUT" && (el.type === "text" || el.type === "search" || el.type === "number" || el.type === "tel") || el.tagName === "TEXTAREA";
+    if (el.name === "suite" && e.isTrusted) noteSuite("");   // typed by hand: the note about where it came from no longer applies
     schedule(typing ? 350 : 60);
   });
   form.addEventListener("change", function (e) {
@@ -337,8 +375,80 @@
       noteTimeEdit(el.name);
       schedule(60);
     }
+    if (el.name === "requester") loadPastPhones();
     updateAttention();
   });
+
+  // "Add it": the subject and description as the server wrote them, with what they lacked (the requester's phone on
+  // the Requester line; on a telephonic job, the line saying who calls whom)
+  var toDescriptionBtn = byId("phone_to_description_btn");
+  if (toDescriptionBtn) {
+    toDescriptionBtn.addEventListener("click", function () {
+      [["data-fix-subject", "subject"], ["data-fix-description", "description"]].forEach(function (pair) {
+        var text = form.getAttribute(pair[0]), box = byId(pair[1]);
+        if (!text || !box) return;
+        box.value = text;
+        box.dispatchEvent(new Event("input", {bubbles: true}));
+      });
+    });
+  }
+
+  // Apt/Suite/Room #: say where a value came from when the page filled it in
+  function noteSuite(text) {
+    var note = byId("suite_note");
+    if (!note) return;
+    note.textContent = text || "";
+    note.hidden = !text;
+  }
+
+  // The requester's phone question: the numbers they gave on their latest appointments, one click each.
+  // Looked up when the requester is chosen (a few reads in Boostlingo), never while typing.
+  var pastPhones = byId("past_phones"), pastController = null;
+  function loadPastPhones() {
+    if (!pastPhones) return;
+    var input = byId(pastPhones.getAttribute("data-for"));
+    var requester = form.elements.requester ? form.elements.requester.value : "";
+    if (pastController) pastController.abort();
+    pastPhones.innerHTML = "";
+    pastPhones.hidden = !requester;
+    if (!requester || !input) return;
+    pastController = window.AbortController ? new AbortController() : null;
+    pastPhones.appendChild(textNode("span", "muted small", "Looking up the numbers this requester gave before…"));
+    var url = form.getAttribute("data-requester-phones") + "?account=" + encodeURIComponent(form.elements.account.value) + "&requester=" + encodeURIComponent(requester);
+    fetch(url, {signal: pastController ? pastController.signal : undefined, credentials: "same-origin"})
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        pastPhones.innerHTML = "";
+        if (data.error) { pastPhones.appendChild(textNode("span", "muted small", "Couldn't look up earlier numbers: " + data.error)); return; }
+        var list = data.phones || [], seen = data.looked_at || 0;
+        if (!list.length) {
+          pastPhones.appendChild(textNode("span", "muted small", seen ? "No phone number on this requester's last " + seen + (seen === 1 ? " appointment." : " appointments.")
+            : "This requester has no earlier appointments in this account."));
+          return;
+        }
+        pastPhones.appendChild(textNode("span", "muted small", "Given before:"));
+        list.forEach(function (p) {
+          var item = textNode("span", "past-value", "");
+          var b = textNode("button", "btn quiet small", p.number);
+          b.type = "button";
+          b.title = "Use this number";
+          b.addEventListener("click", function () {
+            input.value = p.number;
+            input.dispatchEvent(new Event("input", {bubbles: true}));
+            input.focus();
+          });
+          item.appendChild(b);
+          item.appendChild(textNode("span", "muted small", "on " + p.times + " of the last " + seen + (p.last ? ", latest " + p.last : "")));
+          pastPhones.appendChild(item);
+        });
+      })
+      .catch(function (err) {
+        if (err && err.name === "AbortError") return;
+        pastPhones.innerHTML = "";
+        pastPhones.appendChild(textNode("span", "muted small", "Couldn't reach IRCO lookup for the earlier numbers."));
+      });
+  }
+  loadPastPhones();
   form.addEventListener("submit", function (e) {
     // Enter in a text box: update in place instead of reloading
     if (document.activeElement && document.activeElement.tagName === "INPUT") {
@@ -446,6 +556,49 @@
     });
     saveCopyText.addEventListener("focus", function () { saveCopyText.select(); });
   }
+  // Add to Watches: follow what was just created until an interpreter confirms, it is still unfilled, or it is canceled
+  var saveWatch = byId("save_watch"), saveWatchBtn = byId("save_watch_btn"), saveWatchStatus = byId("save_watch_status");
+  var watchNumbers = [];
+  function showWatch(results) {
+    if (!saveWatch) return;
+    watchNumbers = results.filter(function (r) { return r.ok && r.number; }).map(function (r) { return String(r.number); });
+    saveWatch.hidden = watchNumbers.length === 0;
+    if (!watchNumbers.length) return;
+    byId("save_watch_what").textContent = watchNumbers.length === 1 ? "appointment " + watchNumbers[0] : "the " + watchNumbers.length + " created appointments";
+    saveWatchBtn.textContent = watchNumbers.length === 1 ? "Add to Watches" : "Add all " + watchNumbers.length + " to Watches";
+    saveWatchBtn.disabled = false;
+    saveWatchStatus.textContent = "";
+    saveWatchStatus.className = "small";
+  }
+  function syncWatchHours() {
+    var hours = byId("save_watch_hours");
+    if (hours) hours.disabled = byId("save_watch_kind").value !== "unfilled";
+  }
+  if (saveWatchBtn) {
+    byId("save_watch_kind").addEventListener("change", syncWatchHours);
+    syncWatchHours();
+    saveWatchBtn.addEventListener("click", function () {
+      if (!watchNumbers.length) return;
+      saveWatchBtn.disabled = true;
+      saveWatchStatus.className = "small muted";
+      saveWatchStatus.textContent = "Adding…";
+      fetch(saveWatch.getAttribute("data-url"), {method: "POST", credentials: "same-origin",
+        headers: {"Content-Type": "application/json", "X-Requested-With": "fetch"},
+        body: JSON.stringify({numbers: watchNumbers, kind: byId("save_watch_kind").value,
+                              hours: byId("save_watch_hours").value, note: byId("save_watch_note").value})})
+        .then(function (r) { return r.json().then(function (d) { return {ok: r.ok && d.ok, data: d}; }); })
+        .then(function (res) {
+          saveWatchStatus.className = "small " + (res.ok ? "ok-text" : "error-text");
+          saveWatchStatus.textContent = res.ok ? res.data.said + " " : (res.data.error || "Couldn't add the watch.");
+          if (res.ok) {
+            var a = textNode("a", "", "Open Watches");
+            a.href = saveWatch.getAttribute("data-page");
+            saveWatchStatus.appendChild(a);
+          } else saveWatchBtn.disabled = false;
+        })
+        .catch(function () { saveWatchStatus.className = "small error-text"; saveWatchStatus.textContent = "Couldn't reach IRCO lookup."; saveWatchBtn.disabled = false; });
+    });
+  }
   var lastMissing = null, lastCount = null, savedQuery = null;
   function updateSaveBox(missing, count) {
     if (!saveBtn) return;
@@ -461,11 +614,17 @@
     else saveHint.textContent = "Creates the appointment" + (lastCount === 1 ? "" : "s") + " in Boostlingo after you confirm.";
   }
   var broadcastBox = byId("broadcast"), saveBc = byId("save_bc"), requestedBox = byId("requested"), saveBcWho = byId("save_bc_who");
+  // what the others get when someone is requested: "first" or "only", as the server last worked it out
+  var requestedMode = saveBcWho && saveBcWho.getAttribute("data-mode") || "first";
   var saveBcWhen = byId("save_bc_when"), broadcastAt = byId("broadcast_at");
   function broadcastLater() { var r = form.querySelector("[name=broadcast_when]:checked"); return !!(r && r.value === "later"); }
   function syncBroadcastNote() {
     if (saveBc) saveBc.hidden = !(broadcastBox && broadcastBox.checked);
-    if (saveBcWho) saveBcWho.textContent = requestedBox && requestedBox.value.trim() ? "only " + requestedBox.value.trim() : "all eligible interpreters (banned ones skipped)";
+    if (saveBcWho) {
+      var name = requestedBox ? requestedBox.value.trim() : "";
+      saveBcWho.textContent = !name ? (saveBcWho.getAttribute("data-all") || "all eligible interpreters (banned ones skipped)")
+        : requestedMode === "only" ? "only " + name : name + " first, and everyone else eligible " + saveBcWho.getAttribute("data-hours") + " later";
+    }
     if (saveBcWhen) saveBcWhen.textContent = broadcastLater() && broadcastAt && broadcastAt.value ? " at " + broadcastAt.value.replace("T", " ") : "";
     if (broadcastAt) broadcastAt.disabled = false;
   }
@@ -473,8 +632,47 @@
   if (requestedBox) requestedBox.addEventListener("input", syncBroadcastNote);
   Array.prototype.forEach.call(form.querySelectorAll("[name=broadcast_when]"), function (r) { r.addEventListener("change", syncBroadcastNote); });
   if (broadcastAt) broadcastAt.addEventListener("input", function () { var later = form.querySelector("[name=broadcast_when][value=later]"); if (later) later.checked = true; syncBroadcastNote(); });
+
+  // The Requested interpreter box, matched to Boostlingo's interpreters: under it, each name with the closest ones and
+  // the one picked when that is clear. The picks (ids) go with the form, so the broadcast invites exactly them.
+  var picks = byId("requested_picks"), pickedIds = byId("requested_ids"), picksTimer = null, picksAsked = null;
+  function loadPicks() {
+    if (!picks || !requestedBox || !pickedIds) return;
+    var name = requestedBox.value.trim(), lang = form.elements.lang_to ? form.elements.lang_to.value : "";
+    var key = name + "|" + lang;
+    if (key === picksAsked) return;
+    picksAsked = key;
+    if (!name) { picks.innerHTML = ""; pickedIds.value = ""; return; }
+    picks.textContent = "Looking for them in Boostlingo…";
+    var url = form.getAttribute("data-interpreters") + "?" + new URLSearchParams({requested: name, lang_to: lang, ids: pickedIds.value}).toString();
+    fetch(url, {credentials: "same-origin"})
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (key !== picksAsked) return;   // the box has changed since
+        if (data.error) { picks.textContent = data.error + " The broadcast will go by the name as written."; return; }
+        picks.innerHTML = data.html || "";
+        pickedIds.value = data.ids || "";
+      })
+      .catch(function () { if (key === picksAsked) picks.textContent = "Couldn't look the names up; the broadcast will go by the name as written."; });
+  }
+  if (picks) {
+    picks.addEventListener("change", function (e) {
+      if (!e.target.classList.contains("pick-select")) return;
+      pickedIds.value = Array.prototype.map.call(picks.querySelectorAll(".pick-select"), function (s) { return s.value; })
+        .filter(function (v) { return v; }).join(",");
+      var pill = e.target.parentNode.querySelector(".pill");
+      if (pill) {
+        pill.textContent = e.target.value ? "Picked" : "Choose one";
+        pill.className = "pill " + (e.target.value ? "ok" : "warn");
+      }
+    });
+    if (requestedBox) requestedBox.addEventListener("input", function () { clearTimeout(picksTimer); picksTimer = setTimeout(loadPicks, 700); });
+    if (form.elements.lang_to) form.elements.lang_to.addEventListener("change", loadPicks);
+    loadPicks();
+  }
   function broadcastText(bc) {
     if (!bc) return "";
+    if (bc.said) return (bc.ok ? " " : " Created, but not broadcast: ") + bc.said;   // the server's own sentence
     if (!bc.ok) return " Created, but not broadcast: " + (bc.error || "Boostlingo refused it.");
     if (bc.scheduled) return " Broadcast scheduled for " + bc.due + (bc.requested ? ", only to " + bc.requested : "") + " (see Broadcasts in the header).";
     if (bc.requested) {
@@ -491,7 +689,14 @@
     return t + (extra.length ? " (" + extra.join(", ") + ")" : "") + ".";
   }
   if (saveBtn) {
-    saveBtn.addEventListener("click", function () { syncBroadcastNote(); saveConfirm.hidden = false; saveBtn.disabled = true; });
+    // The preview scrolls on its own: bring what just appeared in it into view
+    var reveal = function (node) { if (node && node.scrollIntoView) node.scrollIntoView({block: "nearest"}); };
+    saveBtn.addEventListener("click", function () {
+      syncBroadcastNote();
+      var billingNote = byId("save_billing_note"), subjectBox = form.querySelector("[name=subject]");
+      if (billingNote) billingNote.hidden = !(subjectBox && /\breq\.?\s*scheduling\s+call\b/i.test(subjectBox.value));   // core.text.is_scheduling_call
+      saveConfirm.hidden = false; saveBtn.disabled = true; reveal(saveConfirm);
+    });
     byId("save_no").addEventListener("click", function () { saveConfirm.hidden = true; updateSaveBox(lastMissing, lastCount); });
     byId("save_yes").addEventListener("click", function () {
       saveConfirm.hidden = true;
@@ -506,6 +711,7 @@
           saveResults.innerHTML = "";
           saveResults.hidden = false;
           if (saveCopy) saveCopy.hidden = true;
+          if (saveWatch) saveWatch.hidden = true;
           if (res.ok && res.data.needs_ack) {  // duplicates found that weren't on screen yet: show them and ask again
             renderDupes(res.data.duplicates || []);
             dupesKey = dupesSignature(qs);
@@ -519,6 +725,7 @@
             saveResults.appendChild(textNode("li", "bad", res.data.error || "Boostlingo refused the save."));
             saveHint.textContent = "";
             saveBtn.disabled = false;
+            reveal(saveResults);
             return;
           }
           var allOk = true;
@@ -536,6 +743,7 @@
                 if (r.broadcast.ok && r.broadcast.names && r.broadcast.names.length) bc.title = r.broadcast.names.join(", ");
                 li.appendChild(bc);
               }
+              if (r.billing) li.appendChild(textNode("span", r.billing.ok ? "muted" : "error-text", " " + r.billing.said));
             } else {
               allOk = false;
               li.appendChild(textNode("span", "error-text", "Not saved: " + (r.error || "")));
@@ -543,9 +751,11 @@
             saveResults.appendChild(li);
           });
           showCopyLines(res.data.results || []);
+          showWatch(res.data.results || []);
           savedQuery = allOk ? qs : null;
           updateSaveBox(lastMissing, lastCount);
           if (!allOk) saveHint.textContent = "Some appointments weren't created; fix what Boostlingo reported and save again.";
+          reveal(saveCopy && !saveCopy.hidden ? saveCopy : saveResults);
         })
         .catch(function () { saveHint.textContent = "Couldn't reach IRCO lookup to save."; saveBtn.disabled = false; });
     });
@@ -554,6 +764,7 @@
   // Location: type, pick a suggestion (saved location or real place); typed text alone is never an address
   var placeQ = byId("place_q"), placeKey = byId("place"), placeList = byId("place_list"), placeClear = byId("place_clear");
   var placeTimer = null, placeController = null, activeIndex = -1;
+  var typedUnit = "";   // an apartment or unit in the text being typed ("... Apt 12"), as the server read it; a place has none
   function hideSuggestions() {
     if (!placeList) return;
     placeList.hidden = true;
@@ -564,6 +775,13 @@
   function pickSuggestion(li) {
     placeKey.value = li.getAttribute("data-key");
     placeQ.value = li.getAttribute("data-text");
+    // The picked place replaces the typed text, and with it a unit that was typed there: keep it in its own box
+    var suiteBox = byId("suite");
+    if (typedUnit && suiteBox && !suiteBox.value.trim()) {
+      suiteBox.value = typedUnit;
+      noteSuite("“" + typedUnit + "” was taken from the address you typed. Check it.");
+    }
+    typedUnit = "";
     hideSuggestions();
     lastEdited = "place";
     schedule(60);
@@ -597,7 +815,10 @@
     var url = form.getAttribute("data-places") + "?q=" + encodeURIComponent(text) + "&account=" + encodeURIComponent(form.elements.account.value) + "&onsite=" + (onsite ? "1" : "0");
     fetch(url, {signal: placeController ? placeController.signal : undefined, credentials: "same-origin"})
       .then(function (r) { return r.json(); })
-      .then(function (data) { if (data.error) showSuggestions([{key: "", detail: data.error}]); else showSuggestions(data.suggestions || []); })
+      .then(function (data) {
+        typedUnit = data.unit || "";
+        if (data.error) showSuggestions([{key: "", detail: data.error}]); else showSuggestions(data.suggestions || []);
+      })
       .catch(function (err) { if (!err || err.name !== "AbortError") showSuggestions([{key: "", detail: "Couldn't look up addresses right now."}]); });
   }
   if (placeQ && placeKey && placeList) {

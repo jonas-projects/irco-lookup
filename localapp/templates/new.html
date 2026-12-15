@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_ui.html" import page_header %}
 {% block title %}New appointment – IRCO lookup{% endblock %}
 {% block wrap %}wide{% endblock %}
 {% macro select(field, options, value, placeholder='Select an Option', blank=true, cls='') -%}
@@ -21,18 +22,11 @@
 </div>
 {% endmacro %}
 
-{% block hero %}
-<section class="hero day-hero">
-  <div class="wrap wide">
-    <p class="eyebrow">New appointment · mirror</p>
-    <h1>Create <span class="accent">Appointment</span></h1>
-    <p class="lead">Boostlingo's New Appointment form, rebuilt here from the same lists and account settings. Fill it in and the preview shows the booking it would make. Nothing is saved or sent to Boostlingo.</p>
-    <div class="actions">
-      <a class="btn ghost small" href="{{ boostlingo_form_url }}" target="_blank" rel="noopener noreferrer">Open the real form in Boostlingo</a>
-      {% if not pick %}<a class="btn ghost small" href="{{ url_for('new_appointment') }}">Change account</a>{% endif %}
-    </div>
-  </div>
-</section>
+{% block header %}
+{% call page_header("New appointment", "Boostlingo's New Appointment form, rebuilt here from the same lists and account settings. The preview shows the booking it would make. Nothing is sent to Boostlingo until you press Save to Boostlingo and confirm.") %}
+<a class="btn ghost small" href="{{ boostlingo_form_url }}" target="_blank" rel="noopener noreferrer">Open the real form in Boostlingo</a>
+{% if not pick %}<a class="btn ghost small" href="{{ url_for('new.page') }}">Change account</a>{% endif %}
+{% endcall %}
 {% endblock %}
 
 {% macro paste_box(open) %}
@@ -40,7 +34,7 @@
   <details {{ 'open' if open }}>
     <summary><strong>Fill from a pasted request or payload</strong> <span class="muted small">the intake skill's request block, or a payload copied from the preview</span></summary>
     {% if paste_error %}<p class="error" role="alert">{{ paste_error }}</p>{% endif %}
-    <form method="post" action="{{ url_for('new_appointment_paste') }}">
+    <form method="post" action="{{ url_for('new.paste') }}">
       <textarea class="code-box" name="payload" rows="8" placeholder='{ "account": "MECP", "mode": "onsite", ... }   or   { "startTime": "...", "clientCompanyId": ... }' aria-label="Request or payload to fill the form from">{{ paste_text or '' }}</textarea>
       <p class="hint">A request billed to CareOregon has the client's coverage checked in HealthTrio as it is pasted (while the HealthTrio pill in the header is green), and lands on CareOregon Networks with the account's questions filled when the plan is active.</p>
       <div class="nf-actions">
@@ -62,15 +56,15 @@
   </form>
   {% if acct_q %}
     {% if accounts %}
-    <ul class="list" style="margin-top:14px">
+    <ul class="list mt">
       {% for a in accounts %}
-      <li><a class="row" href="{{ url_for('new_appointment', account=a.id) }}">
+      <li><a class="row" href="{{ url_for('new.page', account=a.id) }}">
         <span class="who"><strong>{{ a.name }}</strong>{% if a.disabled %} <span class="pill bad">Disabled</span>{% endif %}</span>
         <span class="muted small">{{ a.timezone.replace('_', ' ') }}</span>
       </a></li>
       {% endfor %}
     </ul>
-    {% else %}<p class="muted" style="margin-top:14px">No account matches “{{ acct_q }}”.</p>{% endif %}
+    {% else %}<p class="muted mt">No account matches “{{ acct_q }}”.</p>{% endif %}
   {% else %}
   <p class="hint">Type part of the account name, as in Boostlingo's own “Select Account” box.</p>
   {% endif %}
@@ -79,12 +73,12 @@
 {% if paste_left %}
 <section class="card pad">
   <p class="eyebrow">Filled from your paste</p>
-  <p class="muted" style="margin:0 0 6px">Left for you to set:</p>
+  <p class="muted tight">Left for you to set:</p>
   <ul class="bookings-list">{% for item in paste_left %}<li class="bad"><span>{{ item }}</span></li>{% endfor %}</ul>
 </section>
 {% endif %}
 {{ paste_box(false) }}
-<form method="get" class="nf" id="nf" action="{{ url_for('new_appointment') }}" data-json="{{ url_for('new_appointment_json') }}" data-places="{{ url_for('new_places_json') }}" data-save="{{ url_for('new_appointment_save') }}" data-duplicates="{{ url_for('new_duplicates_json') }}" data-requesters="{{ url_for('new_requesters_json') }}">
+<form method="get" class="nf" id="nf" data-fix-subject="{{ fix_subject }}" data-fix-description="{{ fix_description }}" action="{{ url_for('new.page') }}" data-json="{{ url_for('new.state') }}" data-places="{{ url_for('new.places') }}" data-save="{{ url_for('new.save') }}" data-duplicates="{{ url_for('new.duplicates') }}" data-requesters="{{ url_for('new.requesters') }}" data-requester-phones="{{ url_for('new.requester_phones') }}" data-interpreters="{{ url_for('new.interpreters') }}">
 <input type="hidden" name="account" value="{{ account.id }}">
 <div class="nf-layout">
 <div class="nf-form">
@@ -107,9 +101,9 @@
     <div class="account-row">
       <div><strong>{{ account.name }}</strong>{% if account.disabled %} <span class="pill bad">Disabled</span>{% endif %}
         {% if account.timezone %}<span class="muted small"> · {{ account.timezone.replace('_', ' ') }}</span>{% endif %}</div>
-      <a class="btn ghost small" href="{{ url_for('new_appointment') }}">Change</a>
+      <a class="btn ghost small" href="{{ url_for('new.page') }}">Change</a>
     </div>
-    <p class="hint" style="margin-top:8px">
+    <p class="hint mt-s">
       {% if account.travel.status == 'allowed' %}<span class="pill ok">Travel billed</span> <span class="muted">{{ account.travel.evidence }}</span>
       {% elif account.travel.status == 'not allowed' %}<span class="pill need">Travel not billed</span> <span class="muted">{{ account.travel.evidence }}</span>
       {% else %}<span class="pill">Travel not mentioned in the account notes</span>{% endif %}
@@ -351,7 +345,9 @@
     <p class="hint">Pick an address from the suggestions; typed text alone isn't used as an address.
       {% if places_provider == 'google' %}Looked up with Google Places, as Boostlingo does.{% else %}Looked up with the US Census geocoder (complete street addresses, US only); add GOOGLE_MAPS_API_KEY to .env for Google Places, as Boostlingo uses.{% endif %}</p>
     <div class="field-grid">
-      <div><label for="suite">Suite/Room #</label><input type="text" name="suite" id="suite" value="{{ suite }}" placeholder="Suite/Room #"></div>
+      <div><label for="suite">Apt/Suite/Room #</label><input type="text" name="suite" id="suite" value="{{ suite }}" placeholder="Apt 12, Suite 210, Room 3">
+        <p class="hint">Apartment, unit, suite, room or floor. A unit typed into the address above is moved here when you pick the address.</p>
+        <p class="hint" id="suite_note" role="status" hidden></p></div>
     </div>
     <div class="choices"><label class="choice"><input type="checkbox" name="save_loc" value="1" {{ 'checked' if save_loc }}>Save to Locations for Account</label></div>
   </section>
@@ -402,6 +398,14 @@
         {% if f.description %}<p class="hint">{{ f.description }}</p>{% endif %}
       {% elif f.kind == 'builtin' and f.name == 'number of interpreters' %}
         <label for="interpreters">Number of Interpreters{{ star(f.required) }}</label><input type="number" name="interpreters" id="interpreters" value="{{ interpreters }}" min="1" max="20">
+      {% elif f.kind == 'phone' %}
+        <div class="{{ attn(f.name, f.value != '' and f.valid) }}">
+        <label for="{{ f.name }}">{{ f.label }}{{ star(f.required) }}</label><input type="tel" inputmode="tel" name="{{ f.name }}" id="{{ f.name }}" value="{{ f.value }}" placeholder="{{ phone_example }}" autocomplete="off" data-phone aria-describedby="{{ f.name }}_hint">
+        <p class="hint" id="{{ f.name }}_hint">A phone number only, like {{ phone_example }} (an extension as x12).{% if f.description %} {{ f.description }}{% endif %}</p>
+        <p class="error-text small tight" id="{{ f.name }}_error" role="alert" {{ 'hidden' if f.valid }}>That is not a phone number, so it will not be saved.</p>
+        <p class="small tight" id="phone_to_description" {{ 'hidden' if not (fix_subject or fix_description) }}><span id="fix_note">{{ fix_note }}</span> <button class="btn quiet small" type="button" id="phone_to_description_btn">Add it</button></p>
+        <div class="past-values" id="past_phones" data-for="{{ f.name }}" role="status" hidden></div>
+        </div>
       {% elif f.kind == 'text' %}
         {% if f.attn %}<div class="{{ attn(f.name, f.value != '') }}">{% endif %}
         <label for="{{ f.name }}">{{ f.label }}{{ star(f.required) }}</label><input type="text" name="{{ f.name }}" id="{{ f.name }}" value="{{ f.value }}">
@@ -419,7 +423,7 @@
       {% endif %}
     {% endfor %}
     <div class="nf-actions">
-      <a class="btn ghost" href="{{ url_for('new_appointment', account=account.id) }}">Clear</a>
+      <a class="btn ghost" href="{{ url_for('new.page', account=account.id) }}">Clear</a>
     </div>
   </section>
 </div>
@@ -441,8 +445,15 @@
     </dl>
     <div class="save-box" id="save_box">
       <div class="dupes" id="dupes" role="alert" hidden></div>
-      <label class="broadcast-opt"><input type="checkbox" name="broadcast" value="1" id="broadcast" {{ 'checked' if broadcast }}> <strong>Broadcast after creating</strong> <span class="muted">· invites every interpreter Boostlingo lists as eligible, except banned ones; with a requested interpreter, only them</span></label>
-      <div class="broadcast-who"><label for="requested">Requested interpreter</label><input type="text" name="requested" id="requested" value="{{ requested }}" placeholder="Name(s), e.g. Shayma or Amira"><span class="hint">Filled in, the broadcast goes only to the matching interpreter(s).</span></div>
+      <label class="broadcast-opt"><input type="hidden" name="broadcast" value="0"><input type="checkbox" name="broadcast" value="1" id="broadcast" {{ 'checked' if broadcast }}> <strong>Broadcast after creating</strong> <span class="muted">Invites every interpreter Boostlingo lists as eligible, except banned ones. A requested interpreter is invited first, or only; with no one requested, a preferred gender is invited first and a required one only.</span></label>
+      <div class="broadcast-who"><label for="requested">Requested interpreter</label><input type="text" name="requested" id="requested" value="{{ requested }}" placeholder="Full name(s), e.g. Shayma Example or Amira Example"><span class="hint">Matched to Boostlingo's interpreters below, spelling slips and all: check that the right person is picked. Invited even if banned for the account.</span>
+        <input type="hidden" name="requested_ids" id="requested_ids" value="{{ requested_ids }}">
+        <div class="picks" id="requested_picks" role="status" aria-live="polite"></div>
+        <div class="choices" role="radiogroup" aria-label="What the other interpreters get">
+          <label class="choice"><input type="radio" name="requested_mode" value="" {{ 'checked' if not requested_choice }}> <span>As usual for the language <span class="muted">(<span id="requested_default">{{ 'only them' if requested_default == 'only' else 'them first' }}</span>)</span></span></label>
+          <label class="choice"><input type="radio" name="requested_mode" value="first" {{ 'checked' if requested_choice == 'first' }}> <span title="Everyone else waits {{ requested_rule }}.">First: everyone else <span id="requested_hours">{{ requested_hours }}</span> later</span></label>
+          <label class="choice"><input type="radio" name="requested_mode" value="only" {{ 'checked' if requested_choice == 'only' }}> Only them</label>
+        </div></div>
       <div class="broadcast-when">
         <span class="when-label">When</span>
         <label class="choice"><input type="radio" name="broadcast_when" value="now" {{ 'checked' if broadcast_when != 'later' }}> Right after saving</label>
@@ -453,7 +464,8 @@
       <button class="btn" type="button" id="save_btn" {{ 'disabled' if missing }}>Save {{ payload_labels | length }} to Boostlingo</button>
       <p class="hint" id="save_hint">{% if missing %}Fill in what's still needed first.{% else %}Creates the appointment{{ '' if payload_labels | length == 1 else 's' }} in Boostlingo after you confirm.{% endif %}</p>
       <div id="save_confirm" hidden>
-        <p class="notice">This creates <strong id="save_count">{{ payload_labels | length }}</strong> appointment(s) in Boostlingo now<span id="save_bc" {{ '' if broadcast else 'hidden' }}>, then broadcasts each to <span id="save_bc_who">{% if requested %}only {{ requested }}{% else %}all eligible interpreters (banned ones skipped){% endif %}</span><span id="save_bc_when">{% if broadcast_when == 'later' %} at {{ broadcast_at | replace('T', ' ') }}{% endif %}</span></span>. Continue?</p>
+        <p class="notice">This creates <strong id="save_count">{{ payload_labels | length }}</strong> appointment(s) in Boostlingo now<span id="save_bc" {{ '' if broadcast else 'hidden' }}>, then broadcasts each to <span id="save_bc_who" data-hours="{{ requested_hours }}" data-mode="{{ requested_mode }}" data-all="{{ broadcast_all }}">{% if requested and requested_mode == 'only' %}only {{ requested }}{% elif requested %}{{ requested }} first, and everyone else eligible {{ requested_hours }} later{% else %}{{ broadcast_all }}{% endif %}</span><span id="save_bc_when">{% if broadcast_when == 'later' %} at {{ broadcast_at | replace('T', ' ') }}{% endif %}</span></span>. Continue?</p>
+        <p class="notice" id="save_billing_note" hidden>This is a scheduling call: right after it is saved, the account's billing on it is set to 15 minutes (the interpreter's pay is set from its Details page once someone accepts).</p>
         <p class="notice dupes-note" id="save_dupes_note" hidden>Possible duplicates were found above. Check them first; saving creates another appointment alongside.</p>
         <p class="warn" id="save_short_note" {{ '' if warnings else 'hidden' }}>The warning above still stands (under 1 hour, a long Simultaneous without its second copy, or Number of interpreters not 1). This saves it as is.</p>
         <div class="nf-actions"><button class="btn" type="button" id="save_yes">Yes, save</button><button class="btn ghost" type="button" id="save_no">Cancel</button></div>
@@ -464,14 +476,24 @@
         <textarea id="save_copy_text" readonly rows="2" aria-label="Created appointment numbers and dates" spellcheck="false"></textarea>
         <div class="nf-actions"><button class="btn ghost small" type="button" id="save_copy_btn">Copy</button></div>
       </div>
+      {# no name attributes: these stay out of the form's query string #}
+      <div class="save-watch mt-s" id="save_watch" data-url="{{ url_for('watches.add') }}" data-page="{{ url_for('watches.page') }}" hidden>
+        <p class="hint">Follow <span id="save_watch_what">the created appointment</span> on <a href="{{ url_for('watches.page') }}">Watches</a> until something happens to it. Only reads Boostlingo.</p>
+        <div class="field-grid">
+          <div><label for="save_watch_kind">Watch until</label><select id="save_watch_kind">{% for k, label in watch_kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></div>
+          <div><label for="save_watch_hours">Hours before the start (unfilled)</label><input type="text" id="save_watch_hours" value="{{ watch_hours }}" inputmode="decimal" autocomplete="off"></div>
+          <div><label for="save_watch_note">What to do then (a note to yourself)</label><input type="text" id="save_watch_note" maxlength="300" autocomplete="off" placeholder="e.g. email the requester the interpreter's name"></div>
+        </div>
+        <div class="nf-actions"><button class="btn ghost small" type="button" id="save_watch_btn">Add to Watches</button> <span class="small" id="save_watch_status" role="status"></span></div>
+      </div>
     </div>
-    <details class="small" style="margin-top:12px">
+    <details class="small mt">
       <summary>Payload (POST /api/web/appointment/appointment-edit)</summary>
       <p class="hint">The AppointmentSaveModel this form would send. Shown for checking only; nothing is sent.</p>
       <textarea class="code-box" id="payload" readonly rows="18" aria-label="Appointment payload">{{ payload_json }}</textarea>
-      <p class="hint">Copied a payload earlier? <a href="{{ url_for('save_payload') }}">Save it from the payload page</a>.</p>
+      <p class="hint">Copied a payload earlier? <a href="{{ url_for('save.page') }}">Save it from the payload page</a>.</p>
     </details>
-    <p class="small muted" style="margin-top:12px">Lists come live from Boostlingo.</p>
+    <p class="small muted mt">Lists come live from Boostlingo.</p>
   </section>
 </aside>
 </div>

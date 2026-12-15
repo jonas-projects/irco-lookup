@@ -1,17 +1,12 @@
 {% extends "base.html" %}
+{% from "_ui.html" import page_header %}
 {% block title %}Copied email – IRCO lookup{% endblock %}
-{% block hero %}
-<section class="hero day-hero">
-  <div class="wrap">
-    <p class="eyebrow">Copy an email for the intake skill</p>
-    <h1>Email <span class="accent">text</span></h1>
-    <p class="lead">The subject, sender and message of the email you clicked <strong>IRCO copy email</strong> on. Copy it and paste it into a Claude Code session in this repository, then ask for the interpreter request intake. Nothing here was sent to the server: the text travels only in this page's address.</p>
-  </div>
-</section>
+{% block header %}
+{{ page_header("Copied email", "The subject, sender and message of the email you clicked IRCO copy email on. Copy it and paste it into a Claude Code session in this repository, then ask for the interpreter request intake. Nothing here was sent to the server: the text travels only in this page's address.") }}
 {% endblock %}
 {% block content %}
 <section class="card pad">
-  <div class="nf-actions" style="margin:0 0 10px">
+  <div class="nf-actions tight">
     <button class="btn" type="button" id="copy_btn">Copy to clipboard</button>
     <span class="status" id="copy_status" aria-live="polite"></span>
   </div>

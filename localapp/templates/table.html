@@ -1,14 +1,9 @@
 {% extends "base.html" %}
+{% from "_ui.html" import page_header %}
 {% block title %}Table from image – IRCO lookup{% endblock %}
 {% block wrap %}wide{% endblock %}
-{% block hero %}
-<section class="hero day-hero">
-  <div class="wrap wide">
-    <p class="eyebrow">Screenshot or PDF to text</p>
-    <h1>Table from <span class="accent">image</span></h1>
-    <p class="lead">Paste a screenshot of a spreadsheet (Ctrl+V), or drop images or PDFs here. The cells come back as text in the same layout, ready to paste into Google Sheets. Read on this computer with Windows' own text recognition; nothing is uploaded anywhere or kept.</p>
-  </div>
-</section>
+{% block header %}
+{{ page_header("Table from image", "Paste a screenshot of a spreadsheet (Ctrl+V), or drop images or PDFs here. The cells come back as text in the same layout, ready to paste into Google Sheets. Read on this computer with Windows' own text recognition; nothing is uploaded anywhere or kept.") }}
 {% endblock %}
 {% block content %}
 <section class="card pad ts-drop" id="ts-drop" tabindex="0" aria-label="Drop or paste images and PDFs here">

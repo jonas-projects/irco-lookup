@@ -5,8 +5,8 @@
   {% for label, value in items %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}
 </dl>
 {% endmacro %}
-{% block hero %}
-<section class="hero">
+{% block header %}
+<section class="page-head">
   <div class="wrap">
     {% if a.created %}
     <div class="created created-{{ a.created.kind }}" role="note">
@@ -16,17 +16,22 @@
       {% else %}<span>Boostlingo's history doesn't say who created it.</span>{% endif %}
     </div>
     {% endif %}
-    <p class="eyebrow">Appointment {{ a.number }}</p>
-    <h1>{{ a.when or 'No time set' }}</h1>
-    {% if a.subject %}<p class="lead subject-line">{{ a.subject }}</p>{% endif %}
-    <p class="lead">
-      {% if a.status %}<span class="pill status">{{ a.status }}</span>{% endif %}
-      {% if a.tz %}<span class="muted small">Times in {{ a.tz.replace('_', ' ') }}</span>{% endif %}
-    </p>
-    <div class="actions">
-      <a class="btn" href="{{ a.boostlingo_url }}" target="_blank" rel="noopener noreferrer">Open in Boostlingo</a>
-      {% if a.requester_email %}<a class="btn ghost" href="{{ url_for('find', **{'from': a.requester_email}) }}">More from this requester</a>{% endif %}
-      <a class="btn ghost" href="{{ url_for('index') }}">Look up another</a>
+    <div class="page-head-row">
+      <div class="page-head-text">
+        <p class="kicker">Appointment {{ a.number }}</p>
+        <h1>{{ a.when or 'No time set' }}</h1>
+        {% if a.subject %}<p class="lead subject-line">{{ a.subject }}</p>{% endif %}
+        <p class="lead">
+          {% if a.status %}<span class="pill status">{{ a.status }}</span>{% endif %}
+          {% if a.tz %}<span class="muted small">Times in {{ a.tz.replace('_', ' ') }}</span>{% endif %}
+        </p>
+      </div>
+      <div class="actions">
+        <a class="btn" href="{{ a.boostlingo_url }}" target="_blank" rel="noopener noreferrer">Open in Boostlingo</a>
+        {% if a.requester_email %}<a class="btn ghost" href="{{ url_for('lookup.find', **{'from': a.requester_email}) }}">More from this requester</a>{% endif %}
+        <a class="btn ghost" href="{{ url_for('watches.page', n=a.number) }}">Watch</a>
+        <a class="btn ghost" href="{{ url_for('lookup.index') }}">Look up another</a>
+      </div>
     </div>
   </div>
 </section>
@@ -45,6 +50,16 @@
     </details>
     {% else %}<p class="muted">None assigned or invited yet.</p>{% endfor %}
   </section>
+  {% if a.scheduling_call %}<section class="card pad" id="billing" data-url="{{ url_for('lookup.billing') }}" data-id="{{ a.id }}">
+    <h2>Billing</h2>
+    <p class="small">A scheduling call is billed to the account and paid to the interpreter for 15 minutes. Saving it from New appointment sets the account's side; set the interpreter's here once someone has accepted.</p>
+    <div class="actions"><button class="btn ghost" type="button" id="billing-ask">Set 15-min billing</button></div>
+    <div id="billing-confirm" hidden>
+      <p class="notice" id="billing-confirm-text"></p>
+      <div class="actions"><button class="btn" type="button" id="billing-yes">Yes, set it</button><button class="btn quiet" type="button" id="billing-no">Cancel</button></div>
+    </div>
+    <p class="small" id="billing-status" role="status"></p>
+  </section>{% endif %}
   {% if a.client %}<section class="card pad"><h2>Client</h2>{{ facts(a.client) }}</section>{% endif %}
   {% if a.consumer %}<section class="card pad"><h2>Person receiving services</h2>{{ facts(a.consumer) }}</section>{% endif %}
   {% if a.where %}<section class="card pad"><h2>Where</h2>{{ facts(a.where) }}</section>{% endif %}
@@ -58,3 +73,4 @@
 {% endif %}
 <p class="small muted">Fetched live from Boostlingo just now. Nothing on this page is saved; reload to fetch again.</p>
 {% endblock %}
+{% block scripts %}{% if a.scheduling_call %}<script type="module" src="{{ url_for('static', filename='js/pages/lookup.js') }}"></script>{% endif %}{% endblock %}

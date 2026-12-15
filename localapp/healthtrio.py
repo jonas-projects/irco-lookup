@@ -34,9 +34,11 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlencode, urljoin
 
+import settings
+
 BASE = "https://www.healthtrioconnect.com"
 HOME_URL = f"{BASE}/app/index.page"
-PROFILE = Path(os.environ.get("IRCO_TOOLS_HOME") or Path.home() / ".irco-tools") / "healthtrio-chrome"
+PROFILE = settings.HEALTHTRIO_PROFILE
 CHROME_PATHS = [Path(os.environ.get(v, "")) / "Google/Chrome/Application/chrome.exe"
                 for v in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA") if os.environ.get(v)]
 PORT_FILE = "irco-debug-port"
@@ -217,6 +219,14 @@ def covering(found: list[dict], asof: date, dental: bool = False) -> dict | None
     return pick(rows, dental) or (rows[0] if rows else None)
 
 
+def tab_signed_in(title: str, url: str) -> bool:
+    """Whether a tab, by its address and title, shows a signed-in HealthTrio page: "Health Portals - Home",
+    not "... Login", "Just a moment..." or an expired session (/app/login/twofactorauth.page is not yet)."""
+    title, url = title or "", url or ""
+    return ("healthtrioconnect.com" in url and bool(title) and "Login" not in title and "/login" not in url.lower()
+            and "Just a moment" not in title and "sessionExpired" not in url)
+
+
 def looks_signed_out(page: Page, url: str) -> bool:
     return (any(f["type"] == "password" for form in page.forms for f in form["fields"]) or "sessionExpired" in url
             or "Just a moment" in page.text[:500])
@@ -269,12 +279,8 @@ class HealthTrio:
         tabs = self._tabs()
         if not tabs and not self._port():
             return {"open": False, "signed_in": False, "signing_in": False, "error": ""}
-        def signed(t: dict) -> bool:   # "Health Portals - Home", not "... Login", "Just a moment..." or an expired session
-            title, url = t.get("title") or "", t.get("url") or ""
-            return ("healthtrioconnect.com" in url and bool(title) and "Login" not in title and "/login" not in url.lower()
-                    and "Just a moment" not in title and "sessionExpired" not in url)   # /app/login/twofactorauth.page: not yet
         import time
-        signed_in = any(signed(t) for t in tabs)
+        signed_in = any(tab_signed_in(t.get("title"), t.get("url")) for t in tabs)
         # The tab's title can still say signed in after HealthTrio has ended the session server-side; the last
         # request from inside the tab (a lookup or a keep-alive ping) is the better witness. ping() re-checks.
         session_ended = bool(signed_in and self._last_ok is False)
@@ -353,7 +359,9 @@ class HealthTrio:
                     fut.set_exception(exc)
 
     def _tab(self):
-        """The window's HealthTrio tab (connecting to the window the first time)."""
+        """The window's signed-in HealthTrio tab (connecting to the window the first time). The window can
+        hold several HealthTrio tabs (each "Sign in to HealthTrio" opens one), some left on the Login page;
+        the one chosen is a signed-in one, by the same rule the header's status uses, else the first."""
         port = self._port()
         if not port:
             self._browser = None
@@ -363,7 +371,7 @@ class HealthTrio:
         pages = [p for c in self._browser.contexts for p in c.pages if "healthtrioconnect.com" in p.url]
         if not pages:
             raise NotSignedIn("The HealthTrio window has no HealthTrio tab open; sign in there again.")
-        return pages[0]
+        return next((p for p in pages if tab_signed_in(p.title(), p.url)), pages[0])
 
     def _get(self, tab, url: str, params=None) -> Page:
         full = urljoin(BASE, url) + (("&" if "?" in url else "?") + urlencode(params) if params else "")

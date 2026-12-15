@@ -8,10 +8,13 @@ Python scripts and tools for automating work at IRCO.
   - `boostlingo_test.py` – read-only test of IRCO's Boostlingo scheduling system at
     https://irco.interpretmanager.com: signs in, then reads profile, dictionaries and appointments
 - `localapp/` – **IRCO lookup**: Boostlingo appointment lookup and a New appointment form that runs on
-  this computer (see below)
+  this computer (see below). `app.py` builds the app, `pages/` has one module per page, `appointments/` what
+  the app does with appointments apart from any page, `settings.py` every setting and file location,
+  `core/` the helpers all pages share, `templates/` and `static/` what the browser gets
 - `Start IRCO tools.bat` – starts IRCO lookup and opens it in the browser
-- `scripts/export_shared.py` – builds the shared copy of IRCO lookup for coworkers (everything except the
-  Intake work, the retired server and internal notes) and pushes it to its own GitHub repo; the regions it
+- `tests/` – the tests (`pytest`); a fake Boostlingo answers them, so they never reach the network (see
+  Working on the code)
+- `CLAUDE.md` – the rules for changing this code with Claude Code, safety rules first
 - `.env.example` – template for credentials/config; copy to `.env` (never committed)
 - `output/` – files scripts write (ignored by git)
 
@@ -44,14 +47,27 @@ Boostlingo, shown, and not saved.
     `http://127.0.0.1:8765/lookup?n=%s`; copy the number or subject, then `irco` + space + paste + Enter.
 - **Login**: `BOOSTLINGO_EMAIL` and `BOOSTLINGO_PASSWORD` from the project's `.env`. The sign-in token
   is kept in memory only.
-- **Reads, plus one deliberate write**: the app issues Boostlingo searches and reads; the only writes are
-  the New appointment page's **Save to Boostlingo** button and the `/save` page, each after a confirm
-  step (plus the broadcast those can send right after a save, when its box is ticked). After a save the
-  New appointment page lists each created appointment and gives a copy box of `NUMBER MM/DD/YYYY` lines
-  for the reply or the tracker. Everything else accepts only GET requests.
+- **What it writes to Boostlingo**: most of the app only searches and reads. It writes in three ways, each
+  started by a button on a page (or, for a broadcast that was queued, by its time coming while the app runs):
+  - it **creates appointments**: **Save to Boostlingo** on the New appointment page, the `/save` page and
+    **Create** on the MCHD batch, each after a confirm step;
+  - it **broadcasts** them (invites interpreters): right after a save when that box is ticked, later from
+    the queue or for an MCHD group (see Broadcast later and MCHD batch), and from **Broadcast** on the Saved
+    page and **Send now** on the Broadcasts page;
+  - it **edits the subject** of an appointment created from here: **Edit** on the Saved page;
+  - it **sets a scheduling call's billing** to 15 minutes: right after the call is saved, and from **Set 15-min
+    billing** on its details page once an interpreter has accepted (see Scheduling calls).
+
+  All of it is sent from one function, `Boostlingo._write` in `localapp/boostlingo.py`, and with
+  `IRCO_TOOLS_DRY_RUN=1` that function sends nothing (see Working on the code). After a save the New
+  appointment page lists each created appointment and gives a copy box of `NUMBER MM/DD/YYYY` lines for
+  the reply or the tracker, and an **Add to Watches** step for what it created (see Watches).
 - **Who sent this?** (`/find`): for each email address, the client account(s) and requester profile it
   belongs to (`GET /api/web/clients/client?q={searchString: email}`, then
-  `GET /api/web/appointment/clients?q={id: account, searchString: email}`) and their recent
+  `GET /api/web/appointment/clients?q={id: account, searchString: email}`; that requester search often
+  misses an email address, so when it finds nobody the account's user list is asked instead,
+  `GET /api/web/clients/users-list?q={companyAccountId: account, searchString: email}`, and the
+  requester's record is then read by their name) and their recent
   appointments (`POST /api/web/appointment/appointments {"search": email}`), with links to the details
   here and to Boostlingo, where **Clone** is in the appointment's menu. With no exact match it shows
   accounts and past requesters at the same organization (not for gmail.com and similar), or matching a
@@ -84,13 +100,14 @@ Boostlingo, shown, and not saved.
   the other booking. **Time and mode checks** (`localapp/checks.py`, shared with the New appointment
   page) tag each active booking: under 1 hour, over 5 hours (except whole-day accounts), a start before
   7 AM or at/after 8 PM, a long Simultaneous booked once, a time in the subject that isn't the booking's,
-  a meeting link on an onsite booking, a third-party virtual whose subject doesn't say where the link is,
+  a meeting link on an onsite booking, a third-party virtual whose subject doesn't say where the link is
+  (the team writes `Zoom: **LINK in description** (only use this link)`, or `(link to be provided)` until it comes),
   and a telephonic booking that doesn't say who calls whom. The same rules add to the New appointment
   page's warnings, where the description and PM notes are checked too (a third-party virtual with no
   link at all). **Broadcast checks**: a New or Draft booking that starts within 3 days (warning) or was
   created over 2 days ago (note) is tagged "Not broadcast yet" with its age; a subject that requests an
   interpreter by name ("requesting Tommy Nguyen or Phuc Dam") is checked against who is assigned, and
-  while still broadcasted reminds you to check it went only to them. The New appointment page warns when
+  while still broadcasted reminds you to check it went to them first. The New appointment page warns when
   the subject names an interpreter but the Requested interpreter box is empty and Broadcast is on.
   **Address and subject checks**: an onsite address with no street number (picked by place name), a
   request that mentions "apt 405" or "#30" while the address's second line is empty, "bonus" twice in
@@ -117,7 +134,7 @@ Boostlingo, shown, and not saved.
   (`GET /api/web/list-policy/company-policy/1` and `/2`), requesters (`GET /api/web/appointment/clients`),
   consumers (`GET /api/web/consumers/consumer`, by name), saved locations and the dictionaries.
   Pick the account and fill the form: the Preview card updates as you type (the page's own script,
-  `webapp/static/newform.js`, asks `GET /new.json` for the same form state the server renders) and
+  `localapp/static/newform.js`, asks `GET /new.json` for the same form state the server renders) and
   shows the booking as Boostlingo's own preview does, what's still missing, and the exact
   `AppointmentSaveModel` the real form would `POST` to `/api/web/appointment/appointment-edit`.
   What Boostlingo shows or hides depending on other answers is mirrored with the same rules, applied
@@ -142,7 +159,7 @@ Boostlingo, shown, and not saved.
   to the lookup here. Copied a payload earlier? `/save` takes the pasted JSON (one appointment or a
   list), shows a summary, and creates it after you confirm. Every appointment created from here is
   recorded in `%USERPROFILE%\.irco-tools\saved.jsonl` (time, Boostlingo number, account, start,
-  subject, language) and listed, newest first with links, on **Saved** in the header (`/saved`).
+  subject, language) and listed, newest first with links, on **Saved** (under History in the header; `/saved`).
   A saved booking that wasn't broadcast at the time has a **Broadcast** button there (`POST /saved/broadcast`):
   it first reads the appointment in Boostlingo and sends only when it is still New (or Draft approval),
   nobody has been invited and it hasn't started; one already broadcast there by hand, scheduled,
@@ -164,6 +181,43 @@ Boostlingo, shown, and not saved.
   when Copies is 1 or the subject lacks it; and **Number of interpreters** set to anything but 1 warns
   to use Copies instead, since IRCO books one appointment per interpreter. A missing **Requestor** is
   a warning of the same kind rather than a block: Boostlingo saves without one, and rare bookings have none.
+  **Scheduling calls**: some requests are for a phone call before a meeting, not for the meeting: the interpreter
+  calls the family so they can pick one of the offered times (or agree to a new date), then emails or calls IRCO
+  with the answer, and the meeting is booked afterwards. Such a call is booked Telephonic for 15 minutes, the one
+  exception to the hour minimum, with the fixed subject `***REq. scheduling call 15 mins only*** | Interpreter please
+  contact the family to have them select a date/time (location sometimes asked) then call or email IRCO ILB with
+  results (see description box for full message)`; that subject is what marks one everywhere
+  (`core.text.is_scheduling_call`). The description carries the family's number, an `_Instructions:` paragraph with
+  the offered times and the meeting's place, and a `Script:` for the call, naming nobody. The intake skill and the
+  Intake page's reading recognise such a request and write it so (no "Interpreter please call requester" line, no
+  reminder tag; with no length given the paste gives 15 minutes), and the page raises no under-an-hour warning for
+  it. IRCO bills the account and pays the interpreter 15 minutes for it: after it is saved, the account's rate on
+  the appointment's invoice gets a 15-minute minimum and rounding of 30 minutes or an hour becomes 15 minutes, the
+  rate itself unchanged (`GET /api/web/appointment/invoice/{id}`, then
+  `POST /api/web/appointment/invoice/{id}?q=null {rateInvoice, scheduledCall...PaymentOption}` as the Invoice
+  tab's rate dialog does; the invoice is read again to check). An interpreter's invoice exists only once someone
+  has accepted, so their pay is set later: from Watches, which says when someone confirms (the saved call is
+  watched on its own), or from the appointment's details page (`/lookup?n=`): a scheduling call shows a
+  **Billing** card whose **Set 15-min billing** says what it will change, then sets the account's and every
+  interpreter's rate (`POST /lookup/billing`, the interpreter's at `appointment/invoice/{id}/{appointmentInterpreterId}`).
+  Boostlingo's history shows each change as "Rate has been changed". Nothing is kept on disk beyond a line in the
+  lookup log.
+  **Requester's phone**: the account's phone question ("Requester Tel #") takes a phone number and nothing
+  else, although Boostlingo itself accepts any text there: ten digits with an area code written any usual
+  way, an extension as `x12`, a foreign number with `+` and its country code, and two numbers separated by
+  "or". Anything else is not sent, shows as still needed in the preview, and Save refuses it. Under the box
+  the page lists the numbers the chosen requester gave on their latest appointments, one click to use one
+  (`GET /new/requester-phones.json`: a search by the requester's name,
+  `POST /api/web/appointment/appointments {"search": name}`, then `GET /api/web/appointment/appointment` for
+  each of their latest 12, because the list does not carry the answers). It is looked up when the requester is
+  chosen, never while typing.
+  **Apartment, unit, suite or room**: the Apt/Suite/Room # box is saved as the address's second line
+  (`location.addressLine2`), which is where Boostlingo's own form puts it and the only place Boostlingo keeps
+  it. A location's `suite` property is not stored; this app sent the box there until 2026-12-08, so a unit
+  typed before then was not saved. An address is matched to a place on the map and the place has no apartment,
+  so a unit written with the street is moved into the box rather than lost: one typed into the address box
+  (when the suggestion is picked), one inside a pasted request's `address`, and, on the Intake page, one the
+  email writes right after the address when the reading left the box empty. The page says so each time.
   **Possible duplicates**: as the account, dates or times change, the page asks Boostlingo for the
   account's other appointments on each new appointment's day (canceled ones aside) and lists them in
   an amber box above the Save button, with time, language, requester, status, assigned interpreters,
@@ -175,8 +229,11 @@ Boostlingo, shown, and not saved.
   A failed save logs Boostlingo's answer and the payload to `lookups.log`. Consumer first and last
   names are limited to 45 characters each in Boostlingo (a longer one gets a bare HTTP 500); a combined
   name that's too long for First name alone continues in Last name at a word break, with a notice.
-  **Broadcast after creating** (a box next to the Save button, also on `/save`, and `broadcast: true` in
-  the intake skill's request) does what you would otherwise do in Boostlingo's Add interpreter dialog:
+  **Broadcast after creating** (a box next to the Save button, also on `/save`) does what you would
+  otherwise do in Boostlingo's Add interpreter dialog. On the New appointment page the box is ticked to start
+  with, on a fresh form, a pasted request and a link alike; untick it to save without broadcasting
+  (`broadcast: false` in the intake skill's request unticks it). The box's state always travels with the form,
+  so a save never broadcasts on a default alone. On `/save` and in the MCHD batch nothing changed. Ticked,
   right after each appointment is created it reads the dialog's roster
   (`GET /api/web/appointment/interpreters?q={appointmentId, pageSize: null}`), drops every interpreter
   flagged `blacklisted` (banned for that account), keeps only the `whitelisted` ones when the account
@@ -185,18 +242,84 @@ Boostlingo, shown, and not saved.
   Broadcast button; 43 would be Quick schedule). Interpreters with a conflict at that time are invited
   as Boostlingo's own "select all" does. The result line says how many were invited and how many
   banned were skipped (hover for the names); the Saved page keeps the count.
+  **Gender preference**: with nobody requested by name, the appointment's gender preference shapes who is
+  invited. **Male Only** or **Female Only**: Boostlingo's eligible list is narrowed further to drop anyone whose
+  profile names the other gender (one whose profile names none stays), here and in the later step after a
+  requested interpreter. **Male Preferred** or **Female Preferred**: that gender is invited first, and everyone else
+  eligible later, on the same wait as a requested interpreter's below (a queued "rest" broadcast on the Broadcasts
+  page, dropped once someone takes it). When nobody of that gender is eligible, or everyone is, all are invited at
+  once. The eligible list doesn't carry gender, so each interpreter's profile is read
+  (`GET /api/web/profile/profile-details/{id}`, a few at a time) and kept in memory while the app runs; when
+  profiles can't be read, everyone eligible is invited and the result says so. A requested interpreter takes the
+  place of the gender step: they are invited first, then everyone else (of the required gender, if one is).
   **Broadcast later**: next to the box, "Later, at" with a time (default the next 8:00 AM Pacific;
   `BOOSTLINGO_BROADCAST_HOUR` in `.env` changes the hour) queues the broadcast instead of sending it.
+  Between 6:00 PM and 8:00 AM Pacific a new form starts with "Later, at" chosen, so nobody is invited at
+  night unless you pick "Right after saving" (`BOOSTLINGO_BROADCAST_EVENING_HOUR` changes the 6:00 PM).
   Boostlingo has no delayed start of its own (its auto-broadcast only has a batch size and interval), so
-  the queue lives in `%USERPROFILE%\.irco-toolsroadcasts.json` and IRCO lookup sends each one at its
+  the queue lives in `%USERPROFILE%\.irco-tools\broadcasts.json` and IRCO lookup sends each one at its
   time while it is running; closed at the time, it sends as soon as it is started again, after
   checking the appointment is still New (one broadcast by hand or scheduled meanwhile is skipped, not
-  doubled). **Broadcasts** in the header lists what is waiting, with Send now and Cancel, and what went
-  out. A name in **Requested
-  interpreter** (or `requested_interpreter` in the skill's request) narrows the broadcast to the
-  roster entries matching it, several names separated by "or", "and" or commas, matched word by word
-  without accents or case ("Jose" finds "José Pérez"); a name nobody matches, or only a banned
-  interpreter, invites nobody and says so, so you can sort it out in Boostlingo.
+  doubled). **Broadcasts** (under History in the header) lists what is waiting, with Send now and Cancel, and what went
+  out. **Requested interpreter**: a full name in that box (or `requested_interpreter` in the skill's
+  request; several names separated by "or", "and" or commas) is matched to Boostlingo's own interpreters as
+  soon as it is there (`GET /new/interpreters.json`): under the box, each name shows the active interpreter it
+  means, or a choice of the closest ones, with "Picked", "Choose one" or "Not in Boostlingo". Names are
+  compared word by word without accents or case, a near spelling counting ("Shaima" finds "Shayma Example",
+  "Sofia Exampel" finds "Sophia Binh Example"); a name is picked only when one interpreter fits clearly better,
+  or when only one of several equally close is listed for the booking's language, and otherwise left for you
+  to choose. The list is IRCO's active interpreters (`GET /api/web/account/data` for IRCO's company, then
+  `GET /api/web/company-users/users/{company}` in pages of 1000, all and for the language; locked accounts
+  left out), kept in memory for 6 hours. The picks (Boostlingo ids) go with the form as `requested_ids`, are
+  kept with a queued broadcast (`requested_ids` in `broadcasts.json`) and in the Saved record, and the
+  broadcast invites exactly them; a picked interpreter who isn't on the appointment's eligible list is named
+  as not found. Without picks (an Intake broadcast, an older saved entry, a name nobody picked), the name is
+  matched against the appointment's eligible list: every word of the name a word of theirs or the start of
+  one ("Jose" finds "José Pérez"), else the one interpreter whose name is clearly closest, which the result
+  names as "matched by a close spelling". The matching interpreters are invited whether or
+  not they are banned for the account, because the requester asked for them; if Boostlingo itself refuses
+  a banned one, the others requested are still invited and the result says so. What everyone else gets is
+  one of two things. **First** (the usual): the requested interpreter is invited now, and everyone else
+  eligible (banned skipped, a broadcast-only rule kept, the ones already invited left out) later. How much later
+  depends on how far ahead the appointment is, in calendar days from the first broadcast to the appointment's
+  day in its own zone: 1 hour the same day, 3 hours the next day, 6 hours 2–3 days ahead, 12 hours 4–6 days
+  ahead, a full day a week or more ahead (`BOOSTLINGO_REQUESTED_FIRST_STEPS`, "days:hours" pairs,
+  `0:1, 1:3, 2:6, 4:12, 7:24`). A time that falls at night (the same hours as above: from 6:00 PM until 8:00 AM
+  Pacific) waits for 8:00 AM, unless that is less than 2 hours before the appointment starts, when the night time
+  stands. The form's "First" choice and its summary say the wait for the bookings on it, and the summary says when
+  one is held to the morning; hover the choice for the whole rule. That second step is a queued broadcast on the Broadcasts page, where it
+  can be sent now or canceled; when its time comes it goes out only while nobody has taken the appointment
+  (still New or Broadcasted), and an appointment that starts before then gets everyone at once. **Only**:
+  nobody else is invited. Which one applies is set by the appointment's language: every language is First
+  except those listed in `BOOSTLINGO_REQUESTED_ONLY_LANGUAGES` in `.env` (names as Boostlingo lists them,
+  comma-separated). The form shows which is usual for the chosen language and lets you pick the other for
+  this booking. A name nobody matches invites nobody at first and says so, so you can sort it out in
+  Boostlingo; with First the others still follow at their time. The Saved page's **Broadcast** and the
+  Intake page's broadcast of a requester's own appointment follow the same rule, going by the name given when
+  the appointment was saved or, failing that, the names after "Requested:" in its subject. A subject names a
+  requested interpreter by first name only ("Requested: Shayma"); a pasted request whose subject carries a
+  full name has it shortened, and the full name kept in the box.
+  **The requester's phone in the description**: the description's Requester line carries the same phone as
+  the phone question. A pasted request that gives the number in only one of the two has the other filled
+  (the page says so), and when a number is typed or picked on the form later, the preview warns that it is
+  not in the description and **Add it** under the phone box puts it on the Requester line.
+  **Telephonic: who calls whom**: a telephonic appointment says it in the subject and in the description,
+  with the same sentence, `Interpreter please call requester at <phone> upon start time`, unless the requester
+  asked for something else (they will call the interpreter, a dial-in or conference line), which then stands
+  and nothing is added. In the subject it is a part of its own before "Requested:" and the reminder tag; in
+  the description a line under the Requester line. A pasted request gets it when the requester's phone is
+  known (the page says so, and says when there is no number to put in); on the form the preview warns and
+  **Add it** under the phone box puts it in both; the subject and description proposed for an appointment a
+  requester entered themselves carry it too.
+  **The team's subject wording**: a pasted request's subject gets the reminder tag the team agreed on, a bare
+  "Reminder Call Needed" becoming `Reminder Call Needed 1 day before meeting` (and an in-person request with no phone
+  for the client or family, none on the consumer and no "Family Contact:" line, losing the tag: there is nobody to
+  call; emailed requests prepared on the Intake page get the same), and a third-party virtual's subject
+  gets `**LINK in description** (only use this link)` right after the platform ("Zoom for a parent meeting" becomes
+  "Zoom: **LINK in description** (only use this link) | a parent meeting"), so interpreters use the requester's
+  link and not Boostlingo's own join button. A subject that already says where the link is, or that it is still
+  to come, or names no platform, is left as it is. The page says what it changed. The rest of the wording (short
+  subjects; every MECP home visit `In person MECP home visit`) is the intake skill's and the Intake page's.
   The service type refills its classifications and the consumer box searches as you type. Start and
   end times are dropdowns in 5-minute steps written like "9:05 PM" (type to filter; "Other time…"
   opens an exact time box); end time and duration follow each other, whichever was edited last
@@ -217,16 +340,64 @@ Boostlingo, shown, and not saved.
   Locations for Account", Google-Places geocoding of a typed address.
 - The site's content-security policy allows scripts only from the app itself (`script-src 'self'`);
   no inline code and nothing from third parties.
-- **What's written to disk**: `%USERPROFILE%\.irco-tools\lookups.log`, one line per lookup (time,
-  appointment number or the email addresses searched, outcome). No names or appointment details.
+- **What's kept on this computer**, all in `%USERPROFILE%\.irco-tools` (`IRCO_TOOLS_HOME` moves it) and
+  never in the repository. Several of these files hold names or appointment details:
+  - `lookups.log`: one line per lookup or action (time, appointment number or the email addresses searched,
+    outcome). A save that Boostlingo refused is logged with the payload it refused, which holds that
+    appointment's details; a broadcast to a requested interpreter is logged with the name asked for.
+  - `saved.jsonl`: the appointments created from here (see the Saved page above), each with the requested
+    interpreter's name, the Boostlingo interpreters picked for it (`requested_ids`), and whether they were to be
+    invited first or only, when there was one.
+  - `broadcasts.json`, `groups.json`: broadcasts waiting for their time (a broadcast for later, or everyone
+    else's turn after a requested interpreter was invited first), and the MCHD batch's groups.
+  - `watches.json`: the watched appointments (see Watches), with what happened to each; once an interpreter
+    confirms, their name and email, and for a scheduling call the appointment's description (which carries the
+    family's phone). Settled watches are dropped after two weeks.
+  - `ohp-check\`: OHP check jobs and their workbooks, with member IDs and names, until deleted on that page.
+  - `healthtrio-chrome\`: the browser profile of the HealthTrio window.
+  - `dry-run.jsonl`: only in a dry run, what would have been sent to Boostlingo (see Working on the code).
 - **How it finds an appointment**: `POST /api/web/appointment/appointments {"search": <number>}`
   matches `accountUniqueId`, then `GET /api/web/appointment/appointment?q={"appointmentId": <id>}`
-  returns the full record. "Open in Boostlingo" links to
+  returns the full record. The record leaves invited interpreters unnamed; their names are taken from
+  the search's own row, which lists everyone. "Open in Boostlingo" links to
   `/ng/#/app/interpreter/viewer/appointment/<number>` (set `BOOSTLINGO_APP_ROLE` if your role's path differs).
+
+### Watches
+
+**Watches** in the header lists appointments being followed until something happens to them, so nobody has to keep
+looking: an **interpreter confirms** it (it is Scheduled, with a Confirmed interpreter), it is **still unfilled** a
+given number of hours before the start (24 by default), it is **canceled**, or **its status changes** from the one
+it had when the watch was added (any change: broadcast, confirmed, canceled). Any watch can also carry a **reminder**,
+a date and time (Pacific): if its event has not come by then, it moves to Needs you anyway, saying nothing has
+happened yet and what the status is. "Nothing: just remind me" is a reminder alone, for an appointment someone else is
+handling or a requester waiting for an update; it fires at its time whatever became of the appointment, and an
+appointment can have several. A watch is added from the form near the top of the page (any appointment number,
+what to watch for, the reminder, and a note to yourself of a few lines on what you are waiting for and what to do
+then, up to 1,000 characters; the details page's **Watch** button fills in the number), from the New appointment page right after a save (**Add to Watches** under
+the created numbers: what to watch for, the hours and the note, for every appointment that save created at once; in
+a dry run nothing was created, so there is nothing to find), and a scheduling call (see New appointment) is watched
+on its own once it is saved. While IRCO lookup runs, a timer reads every watched appointment in one request every 5 minutes
+(`IRCO_TOOLS_WATCH_MINUTES`; 0 turns it off; `POST /api/web/appointment/appointments {"appointmentIds": [...]}`),
+and **Check now** does the same at once (`POST /watches/check`). It only reads: nothing is written to Boostlingo
+by a watch; the status names come from Boostlingo's dictionaries (`GET /api/web/dictionary/dictionaries` and `appointment-dictionaries`, cached). When the
+event comes, the watch moves to **Needs you** with what happened and when, and your note; for a confirmed
+interpreter it also reads their profile for the email address (`GET /api/web/profile/profile-details/{id}`). A
+scheduling call there carries the email to send that interpreter (the call's instructions, the family's number and
+the script from the description, without the requester's line; "Thank you," at the end, your signature to follow),
+with Open in mail and Copy buttons, and **Set the interpreter's pay to 15 min**, the same confirmed write as the
+details page's (see Scheduling calls). **Done** settles it. A watch whose appointment ends, is canceled or disappears
+without its event moves to Settled lately as ended; **Stop watching** drops one. **Edit** (on a watch being watched,
+and on one in Needs you) changes the note and the reminder, or takes the reminder off; a reminder that has come up
+can be given a later time (**Edit or remind me later**), which puts it back on the watch list until then, while a
+watch whose event came keeps it and only its note changes (`POST /watches/edit` with `id`, `note`, `remind_at`).
+Adding, editing and settling watches
+(`POST /watches/add` with `number`, or `numbers` for several, each read first so that a wrong one adds none, and
+`remind_at` as `YYYY-MM-DDTHH:MM` Pacific; `POST /watches/settle`) write only `watches.json`, where a watch with a
+reminder keeps it as `remind_at` (UTC) and a status-change watch the status it started from (`state`, `state_name`).
 
 ### Table from image
 
-**Table from image** (`/table`, in the header) turns a screenshot or PDF of a spreadsheet (such as Epic's
+**Table from image** (`/table`, under Batch in the header) turns a screenshot or PDF of a spreadsheet (such as Epic's
 "Interpreter Scheduling" report) into text in the same rows and columns, to paste into Google Sheets.
 
 - **In**: paste a screenshot (Ctrl+V anywhere on the page), drop PNG/JPG/PDF files, or choose them; several at
@@ -258,7 +429,7 @@ Boostlingo, shown, and not saved.
 
 ### OHP check
 
-**OHP check** in the header (`/ohp`, `localapp/ohpcheck.py`) takes the team's workbook of CareOregon member IDs
+**OHP check** (under Batch in the header; `/ohp`, `localapp/ohpcheck.py`) takes the team's workbook of CareOregon member IDs
 (column A of the first sheet, a header such as "OHP #" on top) or pasted IDs, and looks each one up in HealthTrio
 the way the MCHD batch does (`healthtrio.check_member`: the member-ID search, then the plan page), as of the date
 given; of several plan rows for one member, the non-dental one whose effective dates include that date is read (an
@@ -275,7 +446,7 @@ member IDs and names. Needs `openpyxl` (in requirements.txt).
 ### MCHD batch
 
 `/mchd` replaces the "MCHD Appointment Creation" Google Sheet and its Katalon Recorder scripts
-(`localapp/mchd.py`, `localapp/healthtrio.py`, `webapp/static/mchd.js`).
+(`localapp/mchd.py`, `localapp/healthtrio.py`, `localapp/static/mchd.js`).
 
 1. **Drop the county's Interpreter Scheduling report** (screenshots or PDFs). It's read like Table from
    image, and each row gets a planned booking. The interpreter's times are 15 minutes before the visit,
@@ -324,4 +495,35 @@ patient details.
 Nothing else about appointments is stored: the rows live in the page. HealthTrio's cookies stay in that
 Chrome window's profile, as in any browser. Needs `playwright` (in requirements), which connects to the
 installed Chrome, with no browser download.
+
+## Working on the code
+
+- **Dry run.** With `IRCO_TOOLS_DRY_RUN=1` in the environment, IRCO lookup sends nothing to Boostlingo. A
+  save, an edit or a broadcast is written to `dry-run.jsonl` in the data folder instead and answered as a
+  success, and the header says **Dry run** beside the app's name (the real app says This computer at the right instead). An appointment "created"
+  that way gets a made-up number starting with `DRY`; it does not exist in Boostlingo, so broadcasting or
+  opening it afterwards says so. Reads still go to the real Boostlingo.
+- **A development copy** runs beside the real app without disturbing it: another port, its own data folder,
+  no timers, and a dry run.
+
+  ```powershell
+  $env:IRCO_TOOLS_PORT='8766'; $env:IRCO_TOOLS_NO_BROWSER='1'; $env:IRCO_TOOLS_NO_SCHEDULER='1'; $env:IRCO_TOOLS_DRY_RUN='1'; $env:IRCO_TOOLS_HOME="$PWD\output\dev-home"; .venv\Scripts\python.exe localapp\run.py
+  ```
+
+  `IRCO_TOOLS_NO_SCHEDULER` matters as much as the dry run: without it a second copy runs its own timers,
+  and both copies would act on a broadcast that comes due.
+- **Tests.** `pip install -r requirements-dev.txt` once, then `.venv\Scripts\python.exe -m pytest`. They take a
+  few seconds and never reach the network or the real data folder: Boostlingo is replaced by a fake
+  (`tests/fakes.py`) that answers from `tests/fixtures/boostlingo/replies.json` and keeps every write
+  instead of sending it. That file holds real answers for one account, captured by
+  `tests/capture_fixtures.py` (reads only) and scrubbed: the account is renamed, the requesters and the
+  account's notes are made up, and the long lookup lists are cut down.
+- **Golden files.** `tests/golden/` holds, for a set of pasted requests, the form's query string and the
+  payload it would send to Boostlingo. Restructuring the code must leave them unchanged. A change that is
+  meant to alter a payload regenerates them (`$env:IRCO_UPDATE_GOLDEN='1'` before `pytest`), and the diff
+  shows exactly what changed.
+- **Changing the code without changing a page.** `.venv\Scripts\python.exe tests\page_snapshot.py <folder>`
+  writes what every page answers with the fake clients. Take a snapshot before a restructuring and one
+  after, on the same day, and compare the folders (`diff -r`): no difference means no page changed.
+- `CLAUDE.md` holds the rules for changing this code, safety rules first.
 

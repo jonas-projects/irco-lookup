@@ -1,19 +1,23 @@
 {% extends "base.html" %}
 {% block title %}{{ q }} – Address search – IRCO lookup{% endblock %}
-{% block hero %}
-<section class="hero">
+{% block header %}
+<section class="page-head">
   <div class="wrap">
-    <p class="eyebrow">Address search</p>
-    <h1>{{ q }}</h1>
-    <p class="lead">
-      {{ total }} booking{{ '' if total == 1 else 's' }} at this address from {{ first.strftime('%b') }} {{ first.day }} to {{ last.strftime('%b') }} {{ last.day }}{% if last.year != first.year %}, {{ last.year }}{% endif %}{% if places %} · {{ places | length }} saved location{{ '' if places | length == 1 else 's' }}{% endif %}.
-    </p>
-    <form class="search" method="get" action="{{ url_for('address_search') }}" role="search">
+    <div class="page-head-row">
+      <div class="page-head-text">
+        <p class="kicker">Address search</p>
+        <h1>{{ q }}</h1>
+        <p class="lead">
+          {{ total }} booking{{ '' if total == 1 else 's' }} at this address from {{ first.strftime('%b') }} {{ first.day }} to {{ last.strftime('%b') }} {{ last.day }}{% if last.year != first.year %}, {{ last.year }}{% endif %}{% if places %} · {{ places | length }} saved location{{ '' if places | length == 1 else 's' }}{% endif %}.
+        </p>
+      </div>
+    </div>
+    <form class="search" method="get" action="{{ url_for('lookup.address') }}" role="search">
       <input type="search" name="q" value="{{ q }}" placeholder="Street address" aria-label="Street address">
       <select name="weeks" aria-label="How far back">
         {% for w in [4, 12, 26, 52] %}<option value="{{ w }}" {{ 'selected' if w == weeks }}>last {{ w }} weeks</option>{% endfor %}
       </select>
-      <button class="btn" type="submit">Search</button>
+      <button class="btn ghost" type="submit">Search</button>
     </form>
   </div>
 </section>
@@ -59,8 +63,8 @@
               <span class="subject">{{ x.where }}{% if x.requester %} · {{ x.requester }}{% endif %}</span>
             </span>
             <span class="links">
-              <a class="btn ghost small" href="{{ url_for('lookup', n=x.number) }}">Details</a>
-              <a class="btn small" href="{{ x.boostlingo_url }}" target="_blank" rel="noopener noreferrer">Boostlingo</a>
+              <a class="btn quiet small" href="{{ url_for('lookup.lookup', n=x.number) }}">Details</a>
+              <a class="btn quiet small" href="{{ x.boostlingo_url }}" target="_blank" rel="noopener noreferrer">Boostlingo</a>
             </span>
           </li>
           {% endfor %}

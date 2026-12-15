@@ -19,9 +19,9 @@ The JSON keys (all optional except account):
   language_to        e.g. "Spanish"      language_from    default English
   gender             e.g. "Female Preferred" (Boostlingo's gender preference names)
   interpreters       number of interpreters on one appointment (Boostlingo's own count; normally 1)
-  broadcast          true to broadcast each appointment to every eligible interpreter (banned ones
-                     skipped) right after it is created
-  requested_interpreter  name(s) the email asks for; a broadcast then goes only to them
+  broadcast          false to leave "Broadcast after creating" unticked; the form ticks it by default (each
+                     appointment is then broadcast to every eligible interpreter, banned ones skipped)
+  requested_interpreter  full name(s) the email asks for; a broadcast then goes to them first, or only to them
   copies             identical appointments to create for each date, e.g. one per interpreter for the
                      same session (IRCO books one appointment per interpreter)
   appointment_type   "New/Initial" or "Follow-Up"
@@ -30,11 +30,15 @@ The JSON keys (all optional except account):
   start, end         "9:30 AM", "14:00" ...      duration   "1:00", "90 min", "1.5 hr"
   timezone           IANA name (otherwise the account's)
   address            street address or place name (onsite: saved locations are tried first)
-  suite              suite / room
+  suite              apartment, unit, suite, room or floor, as written ("Apt 12"); saved as the address's second line.
+                     One left inside address is moved here, because the address is matched to a place on the map
+                     and the place has no apartment
   consumer           {"type": "Person", "first": ..., "last": ..., "dob": "YYYY-MM-DD", "phone": ..., "mrn": ..., "email": ...}
   description        client-facing description       notes   internal notes for PM
   fields             {"<question label>": "<answer>"}  the account's own questions, e.g. "Requester Tel #",
-                     "Billing Code", "Meeting Link", "Will this meeting be recorded?" (choice by option text)
+                     "Billing Code", "Meeting Link" (text), and questions with options, answered with an option's text.
+                     "Will this meeting be recorded?" takes Yes or No: Yes is the records-and-sharing option
+                     ("Yes, training" the training one); No, or anything else, is not recorded
   bookings           [{"dates": [...], "start": ..., "end": ..., "duration": ..., "language_to": ...}, ...]
                      further appointments that share everything else (More bookings rows)
 
@@ -74,6 +78,11 @@ load_dotenv(HERE.parent / ".env")
 
 from boostlingo import Boostlingo, BoostlingoError  # noqa: E402
 from places import Places, PlacesError  # noqa: E402
+from core.text import (CALL_LINE, LINK_PART, REMINDER_TAG, SCHEDULING_CALL_MINUTES, is_phone, is_scheduling_call,  # noqa: E402
+                       requested_first_names, requester_phones, says_who_calls, split_unit, with_call_line, with_link_part,
+                       with_reminder_tag, with_requester_phone, family_phones, without_reminder_tag)
+import checks  # noqa: E402
+import interpreter_names  # noqa: E402
 import newform  # noqa: E402
 import travel  # noqa: E402
 
@@ -86,6 +95,10 @@ MODES = {"onsite": "onsite", "on site": "onsite", "in person": "onsite", "in-per
          "video": "third", "zoom": "third", "teams": "third", "google meet": "third", "meet": "third", "webex": "third",
          "vri": "third"}
 ONSITE_TYPES = {"consecutive": 1, "simultaneous": 4, "whisper": 5}
+
+
+class IntakeError(Exception):
+    """A request the form can't be filled from; the message says why, for the scheduler."""
 
 
 class Report:
@@ -124,6 +137,34 @@ def pick(candidates: list[tuple[int, str]], wanted: str, what: str, report: Repo
                 return None
     report.skip(f"{what}: no match for \"{wanted}\"")
     return None
+
+
+def recorded_option(options: list[tuple[int, str]], answer: str, label: str, report: Report) -> int | None:
+    """The option for the "Will this meeting be recorded?" question. A request answers it Yes or No, and the
+    form's options are sentences, two of which start with Yes, so matching by name alone left a plain Yes
+    unmatched and the booking saved as not recorded. An answer that is an option's own text picks that option.
+    A plain Yes is the records-and-sharing option, or the training one when the answer says training. A plain
+    No is the not-recorded option, and so is anything that says neither: that is what the form starts at."""
+    a = norm(answer)
+    exact = [o for o in options if norm(o[1]) == a]
+    no = next((o for o in options if "not recorded" in norm(o[1]) or norm(o[1]).startswith("no")), None)
+    yes = [o for o in options if norm(o[1]).startswith("yes")]
+    understood = True
+    if len(exact) == 1:
+        chosen = exact[0]
+    elif re.match(r"(yes|y|true)\b", a) and yes:
+        training = [o for o in yes if "training" in norm(o[1])]
+        chosen = (training if "training" in a and training else [o for o in yes if o not in training] or yes)[0]
+    else:
+        chosen, understood = no, bool(re.match(r"(no|n|not|false)\b", a))
+    if not chosen:
+        report.skip(f"\"{label}\": no option fits \"{answer}\"")
+        return None
+    if understood:
+        report.ok(f"\"{label}\": {chosen[1]}")
+    else:
+        report.skip(f"\"{label}\": \"{answer}\" says neither yes nor no; left at \"{chosen[1]}\"")
+    return chosen[0]
 
 
 def parse_time(text) -> str | None:
@@ -250,6 +291,29 @@ def account_info(name: str, client: Boostlingo) -> int:
     return 0
 
 
+def interpreter_info(requested: str, language: str, client: Boostlingo) -> int:
+    """Print who in Boostlingo each requested name means (the skill's check before it writes requested_interpreter):
+    the closest active interpreters, those listed for the language marked, and the one that would be picked."""
+    report = Report()
+    language_id = None
+    if language:
+        import languages as langlist
+        dicts = client.dictionaries()
+        choices = [(l["id"], l.get("englishName") or l.get("name") or "") for l in dicts.get("languages") or [] if l.get("enabled") and l.get("id")]
+        language_id = langlist.preferred_id(language) or pick(choices, language, "Language", report)
+    speaks = {p["id"] for p in client.interpreters(language_id)} if language_id else set()
+    matches = interpreter_names.match(requested, client.interpreters(), speaks)
+    if not matches:
+        print("Interpreter: no name given")
+        return 2
+    for m in matches:
+        picked = next((o for o in m["options"] if o["id"] == m["picked"]), None)
+        print(f"{m['asked']}: " + (f"{picked['name']} (picked)" if picked else "choose one below" if m["options"] else "nobody in Boostlingo has a name close to this"))
+        for o in m["options"]:
+            print(f"  - {o['name']}" + (" · listed for the language" if o["speaks"] else "") + f" · fit {o['score']:.2f}")
+    return 0 if all(m["picked"] for m in matches) else 1
+
+
 CITY_RE = re.compile(r",\s*([A-Za-z .'-]+?)\s*,?\s+(?:OR|WA|Oregon|Washington)\b", re.I)
 
 
@@ -336,6 +400,17 @@ def travel_for(request: dict, account_id: int | None, zone: str, client: Boostli
             "prefix": prefix, "lines": lines}, flags
 
 
+def without_unreachable_reminder(q: dict) -> str:
+    """The subject of the form's query `q` for an in-person appointment nobody can make a reminder call for: no phone on
+    the consumer (`c_phone`, `c_mobile`) and no "Family Contact:" line in the description. Then a "Reminder Call
+    Needed" part is left out. Any other appointment's subject is returned as it is."""
+    subject = str(q.get("subject") or "")
+    if q.get("comm") != "onsite" or str(q.get("c_phone") or "").strip() or str(q.get("c_mobile") or "").strip() \
+            or family_phones(q.get("description")):
+        return subject
+    return without_reminder_tag(subject)
+
+
 def build(request: dict, client: Boostlingo, places: Places, report: Report) -> dict:
     """The form's query parameters for one request."""
     q: dict = {}
@@ -344,10 +419,10 @@ def build(request: dict, client: Boostlingo, places: Places, report: Report) -> 
     # Account (required: the form is per account)
     name = str(request.get("account") or "").strip()
     if not name:
-        raise SystemExit("The request needs an \"account\" (the client account name).")
+        raise IntakeError("The request needs an \"account\" (the client account name).")
     account_id = resolve_account(name, client, report)
     if account_id is None:
-        raise SystemExit("Couldn't resolve the account; the form can't be prefilled without it.\n" + "\n".join(report.left))
+        raise IntakeError("Couldn't resolve the account; the form can't be prefilled without it.\n" + "\n".join(report.left))
     q["account"] = account_id
     cc = client.client_company(account_id) or {}
     travel = newform.travel_policy(client.account_notes(account_id))
@@ -407,12 +482,14 @@ def build(request: dict, client: Boostlingo, places: Places, report: Report) -> 
             report.ok(f"Copies: {q['copies']} identical appointments per date")
         except (TypeError, ValueError):
             report.skip(f"Copies: \"{request['copies']}\" isn't a number")
-    if request.get("broadcast") is True or str(request.get("broadcast") or "").lower() in ("1", "true", "yes"):
-        q["broadcast"] = "1"
-        report.ok("Broadcast after creating: on (every eligible interpreter except banned ones)")
+    # The form ticks Broadcast after creating by itself; a request only needs to say so when it should be off
+    if "broadcast" in request and request["broadcast"] is not None:
+        on = request["broadcast"] is True or str(request["broadcast"]).lower() in ("1", "true", "yes")
+        q["broadcast"] = "1" if on else "0"
+        report.ok("Broadcast after creating: " + ("on (every eligible interpreter except banned ones)" if on else "off, as the request says"))
     if str(request.get("requested_interpreter") or "").strip():
         q["requested"] = str(request["requested_interpreter"]).strip()
-        report.ok(f"Requested interpreter: {q['requested']} (a broadcast goes only to them)")
+        report.ok(f"Requested interpreter: {q['requested']} (a broadcast goes to them first, or only to them, as usual for the language)")
     if request.get("interpreters"):
         try:
             q["interpreters"] = max(1, min(int(request["interpreters"]), 20))
@@ -441,6 +518,26 @@ def build(request: dict, client: Boostlingo, places: Places, report: Report) -> 
         if str(request.get(key) or "").strip():
             q[param] = str(request[key]).strip()
             report.ok(f"{key.capitalize()}: filled")
+    # The subject names a requested interpreter by first name only; the full name is what the broadcast matches, so
+    # it is kept in the Requested interpreter box before the subject is shortened.
+    if q.get("subject"):
+        in_subject = checks.requested_names(q["subject"])
+        if in_subject and not q.get("requested"):
+            q["requested"] = " or ".join(in_subject)
+            report.ok(f"Requested interpreter: {q['requested']} (taken from the subject)")
+        short = requested_first_names(q["subject"])
+        if short != q["subject"]:
+            q["subject"] = short
+            report.ok("Subject: only the first name after \"Requested:\"")
+        tagged = with_reminder_tag(q["subject"])
+        if tagged != q["subject"]:
+            q["subject"] = tagged
+            report.ok(f"Subject: \"{REMINDER_TAG}\"")
+        if mode == "third":   # a virtual appointment's subject says the link to use is the one in the description
+            linked = with_link_part(q["subject"])
+            if linked != q["subject"]:
+                q["subject"] = linked
+                report.ok(f"Subject: \"{LINK_PART}\" after the platform")
 
     # Dates and times
     dates = [d for d in (parse_date(x) for x in (request.get("dates") or [])) if d]
@@ -452,9 +549,14 @@ def build(request: dict, client: Boostlingo, places: Places, report: Report) -> 
         report.skip(f"Dates not understood: {', '.join(map(str, bad))}")
     start, end = parse_time(request.get("start")), parse_time(request.get("end"))
     duration = parse_duration(request.get("duration"))
-    end, duration, extended = minimum_hour(start, end, duration)
-    if extended:
-        report.ok(extended)
+    if is_scheduling_call(request.get("subject")):   # 15 minutes, the one exception to the hour minimum
+        if not end and not duration:
+            duration = f"00:{SCHEDULING_CALL_MINUTES:02d}"
+            report.ok(f"Duration: {SCHEDULING_CALL_MINUTES} min, a scheduling call")
+    else:
+        end, duration, extended = minimum_hour(start, end, duration)
+        if extended:
+            report.ok(extended)
     q.update(time_params("start", start))
     if start:
         report.ok(f"Start: {start}")
@@ -475,6 +577,16 @@ def build(request: dict, client: Boostlingo, places: Places, report: Report) -> 
 
     # Location: a saved location of the account first (onsite), then a real place; never free text
     address = str(request.get("address") or "").strip()
+    # An apartment or unit written into the address would be lost when the address is matched to a place:
+    # it goes into Suite/Room # (beside whatever the request already put there) and the place is looked up without it.
+    address, unit = split_unit(address)
+    if unit:
+        given = str(q.get("suite") or "")
+        if not given:
+            q["suite"] = unit
+        elif unit.lower() not in given.lower():
+            q["suite"] = f"{unit}, {given}"
+        report.ok(f"Apt/Suite/Room #: \"{q['suite']}\" (the unit was written inside the address)")
     if address:
         chosen = None
         if mode == "onsite":
@@ -547,12 +659,50 @@ def build(request: dict, client: Boostlingo, places: Places, report: Report) -> 
             f = hits[0]
             opts = [(o.get("id"), o.get("name") or o.get("value") or "") for o in f.get("options") or [] if o.get("id") is not None]
             if opts:
-                oid = pick(opts, str(answer), f"\"{f['label']}\"", report)
+                if "recorded" in norm(f.get("label")):
+                    oid = recorded_option(opts, str(answer), f["label"], report)
+                else:
+                    oid = pick(opts, str(answer), f"\"{f['label']}\"", report)
                 if oid:
                     q[f"cf_{f['fieldId']}"] = oid
+            elif newform.is_phone_question(f.get("label")) and not is_phone(str(answer)):
+                report.skip(f"\"{f['label']}\": \"{str(answer).strip()[:40]}\" isn't a phone number; left empty "
+                            "(the form offers the numbers this requester gave before)")
             else:
                 q[f"cf_{f['fieldId']}"] = str(answer).strip()
                 report.ok(f"\"{f['label']}\": filled")
+
+    # The requester's phone belongs in both places: the account's phone question and the description's Requester line
+    phone_q = next((f for f in client.account_form(account_id).get("fields") or [] if f.get("fieldFormatTypeId") == newform.CUSTOM_FORMAT
+                    and f.get("fieldId") and not f.get("options") and newform.is_phone_question(f.get("label"))), None)
+    if phone_q:
+        key = f"cf_{phone_q['fieldId']}"
+        if q.get(key):
+            both = with_requester_phone(q.get("description", ""), q[key])
+            if both != q.get("description", ""):
+                q["description"] = both
+                report.ok("Description: the requester's phone added to its Requester line")
+        elif requester_phones(q.get("description", "")):
+            q[key] = " or ".join(requester_phones(q["description"]))
+            report.ok(f"\"{phone_q['label']}\": taken from the description's Requester line")
+    # A telephonic appointment says who calls whom, in the subject and the description: IRCO's line with the
+    # requester's number, unless the request already states an arrangement (the requester's own stands)
+    if mode == "opi":   # telephonic
+        number = q.get(f"cf_{phone_q['fieldId']}", "") if phone_q else " or ".join(requester_phones(q.get("description", "")))
+        with_line = with_call_line(q.get("subject", ""), q.get("description", ""), number)
+        if with_line != (q.get("subject", ""), q.get("description", "")):
+            q["subject"], q["description"] = with_line
+            report.ok("Subject and description: \"" + CALL_LINE.format(phone=number or "the number given") + "\"")
+        elif not says_who_calls(q.get("subject", ""), q.get("description", "")) and not is_scheduling_call(q.get("subject")):
+            report.skip("Telephonic: nothing says who calls whom, and there is no phone number for the requester to put in \""
+                        + CALL_LINE.format(phone="...") + "\"")
+
+    # A reminder call needs someone to call: an in-person appointment with no phone for the client or family carries no
+    # "Reminder Call Needed" in its subject
+    untagged = without_unreachable_reminder(q)
+    if untagged != q.get("subject", ""):
+        q["subject"] = untagged
+        report.ok("Subject: no reminder tag, since no phone number was given for the client or family")
 
     # More bookings
     rows = request.get("bookings") or []
@@ -564,7 +714,14 @@ def build(request: dict, client: Boostlingo, places: Places, report: Report) -> 
             r_end, r_dur, extended = minimum_hour(r_start, r_end, r_dur)
             if extended:
                 report.ok(f"Row {i}: {extended}")
-            r_lang = pick(languages, row["language_to"], f"Row {i} language", report) if row.get("language_to") else None
+            r_lang = None
+            if row.get("language_to"):
+                import languages as langlist
+                r_lang = langlist.preferred_id(row["language_to"])
+                if r_lang and r_lang in dict(languages):
+                    report.ok(f"Row {i} language: {dict(languages)[r_lang]}")
+                else:
+                    r_lang = pick(languages, row["language_to"], f"Row {i} language", report)
             b["b_dates"].append(",".join(r_dates))
             b["b_start"].append(r_start if r_start in newform.TIME_VALUES else "")
             b["b_end"].append(r_end if r_end in newform.TIME_VALUES else "")
@@ -583,6 +740,8 @@ def main() -> None:
     ap.add_argument("--json", help="path to the request JSON, or - for stdin")
     ap.add_argument("--account-info", metavar="NAME", help="print an account's notes and whether it bills travel, then exit")
     ap.add_argument("--travel", metavar="ADDRESS", help="print the drive from IRCO Main and the travel total, then exit")
+    ap.add_argument("--interpreter", metavar="NAME", help="print who in Boostlingo a requested interpreter's name means, then exit")
+    ap.add_argument("--language", help="the appointment's language for --interpreter: those listed for it rank first")
     ap.add_argument("--date", help="assignment date for --travel, YYYY-MM-DD (default: today)")
     ap.add_argument("--no-open", action="store_true", help="don't open the browser")
     ap.add_argument("--print-url", action="store_true", help="print the full URL")
@@ -599,6 +758,12 @@ def main() -> None:
             print(f"Directions from IRCO Main: {travel.directions_link(args.travel)}")
             raise SystemExit(2)
         raise SystemExit(0)
+    if args.interpreter:
+        client = Boostlingo(BASE_URL, os.environ.get("BOOSTLINGO_EMAIL", ""), os.environ.get("BOOSTLINGO_PASSWORD", ""))
+        try:
+            raise SystemExit(interpreter_info(args.interpreter, args.language or "", client))
+        except BoostlingoError as exc:
+            raise SystemExit(f"Boostlingo lookup failed: {exc}")
     if args.account_info:
         client = Boostlingo(BASE_URL, os.environ.get("BOOSTLINGO_EMAIL", ""), os.environ.get("BOOSTLINGO_PASSWORD", ""))
         try:
@@ -606,7 +771,7 @@ def main() -> None:
         except BoostlingoError as exc:
             raise SystemExit(f"Boostlingo lookup failed: {exc}")
     if not args.json:
-        ap.error("--json is required (or use --account-info NAME or --travel ADDRESS)")
+        ap.error("--json is required (or use --account-info NAME, --travel ADDRESS or --interpreter NAME)")
     raw = sys.stdin.read() if args.json == "-" else Path(args.json).read_text(encoding="utf-8")
     try:
         request = json.loads(raw)
@@ -618,6 +783,8 @@ def main() -> None:
     report = Report()
     try:
         q = build(request, client, places, report)
+    except IntakeError as exc:
+        raise SystemExit(str(exc))
     except BoostlingoError as exc:
         raise SystemExit(f"Boostlingo lookup failed: {exc}")
     url = f"http://{HOST}:{PORT}/new?" + urlencode(q, doseq=True)

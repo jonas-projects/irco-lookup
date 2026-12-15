@@ -19,7 +19,6 @@ blank cell inherits the first booking's value. The payload becomes a list.
 """
 
 import json
-import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
@@ -27,7 +26,12 @@ from itertools import zip_longest
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import checks
+import interpreter_names
+import settings
 from boostlingo import Boostlingo, BoostlingoError
+from core.ids import GENDER_ONLY, GENDER_PREFERRED
+from core.text import CALL_LINE, is_phone, is_scheduling_call, says_who_calls, split_unit, with_call_line, with_requester_phone
+from core.timefmt import zone
 from places import Places, PlacesError
 
 # Boostlingo's "Communication Type" buttons, in its order, and the translation types each stands for.
@@ -57,10 +61,91 @@ RATE_ROUNDING = [(1, "Pro-rata"), (2, "1 min"), (3, "5 min"), (4, "15 min"), (5,
 RATE_DIRECTIONS = [(1, "Up"), (2, "Down"), (3, "Up/Down")]
 PAY_OPTIONS = [(1, "Scheduled duration"), (2, "Actual duration"), (3, "Actual with minimum scheduled duration")]
 INVITE_ROWS = 3
-SCHEDULER_INITIALS = os.environ.get("BOOSTLINGO_SCHEDULER_INITIALS", "JB")  # prefills "Scheduler's Initial"
+SCHEDULER_INITIALS = settings.SCHEDULER_INITIALS  # prefills "Scheduler's Initial"
 DEFAULT_CONSUMER_TYPE = "Person"  # the consumer type selected until another is chosen
 # Fields the scheduler always fills in: shown with a colour cue that changes once they're filled
 ATTENTION_FIELDS = ("requester tel", "description")
+PHONE_EXAMPLE = "503-555-0123"
+
+
+def is_phone_question(label) -> bool:
+    """Whether one of an account's own questions asks for the requester's phone number ("Requester Tel #",
+    "Requestor Phone"). Boostlingo takes any text there; this app takes a phone number only."""
+    key = _str(label).lower()
+    return ("requester" in key or "requestor" in key) and ("tel" in key or "phone" in key)
+
+
+REQUESTED_MODES = ("first", "only")
+
+
+def requested_mode_for(language) -> str:
+    """How a broadcast treats a requested interpreter for an appointment in this language: "first" (they are invited
+    first, and everyone else eligible requested_first_hours later) unless the language is on the only-list
+    (settings.REQUESTED_ONLY_LANGUAGES), where the requested interpreter alone is invited. language is the name
+    Boostlingo lists ("Spanish - Español"); the list may carry the whole name or the part before " - "."""
+    name = _str(language).lower()
+    return "only" if {name, name.split(" - ")[0].strip()} & set(settings.REQUESTED_ONLY_LANGUAGES) else "first"
+
+
+def hours_text(hours: float) -> str:
+    """"2 hours", "1 hour", "1.5 hours", "30 minutes"."""
+    if hours < 1:
+        return f"{round(hours * 60)} minutes"
+    return f"{hours:g} hour" + ("" if hours == 1 else "s")
+
+
+def requested_first_hours(start, at=None, tz_name="") -> float:
+    """How long a requested interpreter has an appointment to themselves before everyone else eligible is invited:
+    by how many calendar days ahead it starts, counted in its own zone from `at` (when the requested interpreter is
+    invited; now when not given), along settings.REQUESTED_FIRST_STEPS. No start known: the shortest wait."""
+    steps = settings.REQUESTED_FIRST_STEPS
+    if not start:
+        return steps[0][1]
+    tz = zone(tz_name)
+    days = (start.astimezone(tz).date() - (at or datetime.now(timezone.utc)).astimezone(tz).date()).days
+    return next((hours for after, hours in reversed(steps) if days >= after), steps[0][1])
+
+
+MORNING_MARGIN = timedelta(hours=2)   # a follow-up held to the morning must still go out this long before the start
+
+
+def rest_due(start, at=None, tz_name="") -> dict:
+    """When everyone else eligible is invited after a requested interpreter was invited at `at` (now when not given):
+    requested_first_hours later, except that a time falling at night (after_hours, Pacific) waits for BROADCAST_HOUR
+    the next morning, as long as that is still MORNING_MARGIN before the start; otherwise the night time stands.
+    Returns {"due": UTC datetime, "hours": the wait, "morning": True when held to the morning}."""
+    at = at or datetime.now(timezone.utc)
+    hours = requested_first_hours(start, at, tz_name)
+    due = at + timedelta(hours=hours)
+    local = due.astimezone(ZoneInfo(DEFAULT_TZ))
+    if after_hours(local):
+        morning = local.replace(hour=BROADCAST_HOUR, minute=0, second=0, microsecond=0)
+        if morning < local:
+            morning += timedelta(days=1)
+        morning = morning.astimezone(timezone.utc)
+        if not start or morning <= start - MORNING_MARGIN:
+            return {"due": morning, "hours": hours, "morning": True}
+    return {"due": due, "hours": hours, "morning": False}
+
+
+def hours_span(hours: list[float]) -> str:
+    """"3 hours" for one wait, "3 to 24 hours" for several bookings that wait differently."""
+    low, high = min(hours), max(hours)
+    return hours_text(low) if low == high else f"{hours_text(low).split()[0] if low >= 1 else hours_text(low)} to {hours_text(high)}"
+
+
+def requested_first_rule() -> str:
+    """The waits in a line, for a hint: "1 hour the same day, 3 hours the next day, 6 hours 2-3 days ahead, ..."."""
+    steps = settings.REQUESTED_FIRST_STEPS
+    parts = []
+    for n, (days, hours) in enumerate(steps):
+        until = steps[n + 1][0] - 1 if n + 1 < len(steps) else None
+        when = ("the same day" if days == until == 0 else "the next day" if days == until == 1 else
+                f"{days} or more days ahead" if until is None else f"{days} days ahead" if days == until else f"{days}–{until} days ahead")
+        parts.append(f"{hours_text(hours)} {when}")
+    return ", ".join(parts)
+
+
 TIME_STEP_MINUTES = 5  # the time dropdowns (Boostlingo's own "Select time" steps by 15; IRCO books on 5-minute marks)
 OTHER_TIME = "other"    # the dropdown entry that reveals a free time box
 MAX_BOOKINGS = 40      # bookings in one go (the first plus extra rows)
@@ -76,7 +161,7 @@ OPTIONS_SECTION = {"description", "notes for pm", "number of interpreters"}
 # Consumer detail inputs (form name -> ConsumerModel key), as Boostlingo's consumer block lists them
 NAME_MAX = 45  # Boostlingo's consumer firstName/lastName columns; longer values make it answer HTTP 500
 MIN_MINUTES = 60  # IRCO's minimum booking; shorter ones get a warning on the page
-BROADCAST_HOUR = int(os.environ.get("BOOSTLINGO_BROADCAST_HOUR") or 8)  # "later" broadcasts default to this hour next morning
+BROADCAST_HOUR = settings.BROADCAST_HOUR  # "later" broadcasts default to this hour next morning
 SIMULTANEOUS_SOLO_MINUTES = 90  # longer simultaneous work takes two interpreters, as two appointments
 CONSUMER_INPUTS = [("c_first", "firstName"), ("c_last", "lastName"), ("c_email", "email"), ("c_phone", "phone"),
                    ("c_dob", "birthDate"), ("c_mobile", "mobilePhone"), ("c_mrn", "mrn"), ("c_pmi", "pmi"),
@@ -111,6 +196,11 @@ def _str(value) -> str:
 
 def _label(item: dict) -> str:
     return _str(item.get("displayName") or item.get("name") or item.get("englishName") or item.get("code"))
+
+
+# The names other modules use for three of the helpers above: a number from form text (or the default), text
+# trimmed, and what a Boostlingo list item is called.
+to_int, to_str, label_of = _int, _str, _label
 
 
 def _by_id(dicts: dict, key: str) -> dict:
@@ -162,6 +252,16 @@ def _local_dt(text: str, tz_name: str):
         return naive.replace(tzinfo=ZoneInfo(tz_name or DEFAULT_TZ))
     except (ZoneInfoNotFoundError, ValueError):
         return naive.replace(tzinfo=ZoneInfo(DEFAULT_TZ))
+
+
+local_datetime = _local_dt   # the name other modules use
+
+
+def after_hours(now: datetime | None = None) -> bool:
+    """Whether it is evening or night by IRCO's clock (Pacific): from settings.BROADCAST_EVENING_HOUR (6 PM) until
+    BROADCAST_HOUR (8 AM). A broadcast then starts out set for later, the next morning, rather than right away."""
+    hour = (now or datetime.now(ZoneInfo(DEFAULT_TZ))).hour
+    return hour >= settings.BROADCAST_EVENING_HOUR or hour < BROADCAST_HOUR
 
 
 def next_morning(tz_name: str, hour: int | None = None) -> str:
@@ -710,6 +810,9 @@ def build(client: Boostlingo, places: Places, args) -> dict:
     # --- Location: type, then pick a saved location (onsite) or a real place; never free text -----
     place_q = _str(v.get("place_q"))                                   # what was typed
     place_key = next((k for k in reversed(v.getlist("place")) if _str(k)), "")  # the picked suggestion
+    # The Suite/Room # box: the apartment, unit, suite, room or floor. It is saved as the address's second line
+    # (addressLine2), which is where Boostlingo's own form puts it and the only place Boostlingo keeps it; the
+    # location's "suite" property is never stored.
     suite = _str(v.get("suite"))
     save_location = bool(v.get("save_loc"))
     location = None
@@ -721,7 +824,9 @@ def build(client: Boostlingo, places: Places, args) -> dict:
         if s:
             loc = dict(s.get("location") or {})
             loc.update({"companyAccountLocationId": s.get("id"), "companyAccountLocationName": _label(s),
-                        "zoneId": s.get("zoneId"), "suite": suite or None, "isUsa": loc.get("countryId") in (None, US_COUNTRY_ID)})
+                        "zoneId": s.get("zoneId"), "suite": None, "isUsa": loc.get("countryId") in (None, US_COUNTRY_ID)})
+            if suite:   # otherwise the saved location keeps the second line it was saved with
+                loc["addressLine2"] = suite
             location = loc
             where = f"{_label(s)} — {_str(loc.get('displayName') or loc.get('name'))}"
     elif place_key and not place_key.startswith("saved:"):
@@ -730,7 +835,13 @@ def build(client: Boostlingo, places: Places, args) -> dict:
         except PlacesError as exc:
             notes.append(str(exc))
         if location:
-            location = dict(location, suite=suite or None)
+            if not suite:
+                # A unit written into the address itself ("100 Example St Apt 12") is not part of the place on the
+                # map, so picking the place would lose it: it goes into the box instead.
+                suite = split_unit(place_q)[1]
+                if suite:
+                    notes.append(f"Apt/Suite/Room # set to “{suite}”, taken from the address as it was typed. Check it.")
+            location = dict(location, addressLine2=suite or None)
             where = _str(location.get("displayName") or location.get("name"))
             if not location.get("placeId"):
                 notes.append("Address matched by the US Census geocoder, so it has coordinates but no Google place id. "
@@ -795,9 +906,17 @@ def build(client: Boostlingo, places: Places, args) -> dict:
     system_confirm = bool(auto.get("autoConfirmEnabled"))
     auto_broadcast = _choice(v.get("auto_broadcast"), {"off", "on"}, "")
     auto_confirm = _choice(v.get("auto_confirm"), {"off", "on"}, "")
-    broadcast = _str(v.get("broadcast")) in ("1", "on", "true")  # after saving, invite every eligible interpreter but the banned
+    # Broadcast after creating (invite the eligible interpreters once it is saved) is ticked unless the form says
+    # otherwise. The page always says: a hidden 0 sits before the box, so an unticked box sends 0 and a ticked one 0
+    # then 1. No value at all is a fresh form, a pasted request or a link, and those start ticked. A value that is
+    # there but empty is off (the MCHD batch holds a group's later appointments back that way).
+    said = v.getlist("broadcast")
+    broadcast = _str(said[-1]) in ("1", "on", "true") if said else True
     requested = _str(v.get("requested"))  # ... or only the interpreter(s) the email asked for by name
-    broadcast_when = _choice(v.get("broadcast_when"), {"now", "later"}, "now")
+    # ... as picked under the box: Boostlingo's interpreters by id ("123,456"), so a slip in the spelling doesn't matter
+    requested_ids = interpreter_names.ids_text(interpreter_names.ids_of(v.get("requested_ids"))) if requested else ""
+    # Right after saving, or later: in the evening and at night it starts out as later (the next morning)
+    broadcast_when = _choice(v.get("broadcast_when"), {"now", "later"}, "later" if after_hours() else "now")
     broadcast_at = _str(v.get("broadcast_at"))  # local "YYYY-MM-DDTHH:MM" in the form's time zone
     broadcast_at_utc = None
     if broadcast_when == "later":
@@ -838,12 +957,17 @@ def build(client: Boostlingo, places: Places, args) -> dict:
                     missing.append(label)
             else:
                 value = _str(v.get(name)) if name in v else (SCHEDULER_INITIALS if "scheduler" in key else "")
-                options_fields.append({"kind": "textarea" if f.get("fieldTypeId") == TEXTAREA_TYPE else "text", "name": name,
-                                       "label": label, "required": bool(f.get("required")), "value": value,
+                phone = is_phone_question(label)
+                valid = not (phone and value) or is_phone(value)
+                kind = "phone" if phone else "textarea" if f.get("fieldTypeId") == TEXTAREA_TYPE else "text"
+                options_fields.append({"kind": kind, "name": name,
+                                       "label": label, "required": bool(f.get("required")), "value": value, "valid": valid,
                                        "description": _str(f.get("description")),
-                                       "attn": any(k in key for k in ATTENTION_FIELDS)})
-                if value:
+                                       "attn": phone or any(k in key for k in ATTENTION_FIELDS)})
+                if value and valid:
                     field_data.append({"fieldId": f["fieldId"], "value": value})
+                elif value:   # not sent: the question holds a phone number or nothing
+                    missing.append(f"{label}: a phone number only, like {PHONE_EXAMPLE}")
                 elif f.get("required"):
                     missing.append(label)
         elif key in OPTIONS_SECTION:
@@ -911,7 +1035,7 @@ def build(client: Boostlingo, places: Places, args) -> dict:
         minutes = int(b_duration.total_seconds() // 60)
         return {"n": n, "when": when, "language": lang_names.get(b_lang_to, "Language missing"),
                 "duration": _human_duration(b_duration), "ok": bool(b_start and b_lang_to), "payload": p,
-                "short": 0 < minutes < MIN_MINUTES, "minutes": minutes, "start": b_start, "end": b_end}
+                "short": 0 < minutes < MIN_MINUTES and not is_scheduling_call(subject), "minutes": minutes, "start": b_start, "end": b_end}
     bookings = []         # one line per distinct booking, with how many copies it makes
     payloads = []         # every appointment to create, copies included
     payload_labels = []
@@ -967,10 +1091,36 @@ def build(client: Boostlingo, places: Places, args) -> dict:
                                       consumer=" ".join(p for p in (consumer_details["c_first"], consumer_details["c_last"]) if p),
                                       mode="onsite" if rules["onsite"] else communication, details_known=True):
         warnings.append(issue["text"])
+    # A requested interpreter: first (everyone else later) or only. The language decides unless the scheduler chose.
+    requested_default = requested_mode_for(lang_names.get(lang_to, ""))
+    requested_choice = _choice(v.get("requested_mode"), set(REQUESTED_MODES), "")
+    requested_mode = requested_choice or requested_default
     names = checks.requested_names(subject)
     if names and broadcast and not requested:
-        warnings.append(f"The subject requests {' or '.join(names)}, but the broadcast would go to every eligible interpreter. "
-                        "Put the name in Requested interpreter so only they are invited.")
+        warnings.append(f"The subject requests {' or '.join(names)}, but the broadcast would go to every eligible interpreter at once. "
+                        "Put the full name in Requested interpreter so they are invited first.")
+    # What the subject and description should carry besides what was typed, offered as one fix under the phone box:
+    # the requester's phone on the description's Requester line, and, for a telephonic appointment, who calls whom.
+    phone_field = next((f for f in options_fields if f["kind"] == "phone" and f["value"] and f["valid"]), None)
+    phone = phone_field["value"] if phone_field else ""
+    fix_subject, fix_description, fix_note = subject, with_requester_phone(description, phone), ""
+    if fix_description != description:
+        fix_note = "The requester's phone is not in the description yet."
+        warnings.append(f"The requester's phone ({phone}) is in {phone_field['label']} but not in the description. "
+                        "Add it to the description's Requester line (the button under the phone box does it).")
+    if checks.mode_of(translation_type_id) == "phone":
+        with_line = with_call_line(fix_subject, fix_description, phone)
+        if with_line != (fix_subject, fix_description):
+            where = " and ".join(w for w, a, b in (("subject", fix_subject, with_line[0]), ("description", fix_description, with_line[1])) if a != b)
+            fix_subject, fix_description = with_line
+            fix_note = f"The {where} {'do' if ' and ' in where else 'does'} not say who calls whom yet."
+            warnings.append(f"Telephonic: the {where} should say who calls whom. IRCO's line is “{CALL_LINE.format(phone=phone or '…')}”, unless the "
+                            "requester asked for something else (the button under the phone box adds it).")
+        elif not says_who_calls(subject, description) and not is_scheduling_call(subject):
+            warnings.append(f"Telephonic: nothing says who calls whom. Fill in the requester's phone, then add “{CALL_LINE.format(phone='…')}” "
+                            "to the subject and the description, unless the requester asked for something else.")
+    fix_subject = "" if fix_subject == subject else fix_subject
+    fix_description = "" if fix_description == description else fix_description
 
     # --- The preview summary, as Boostlingo lists it ---------------------------------------
     when = "—"
@@ -993,7 +1143,7 @@ def build(client: Boostlingo, places: Places, args) -> dict:
         ("Gender Preference", dict(genders).get(gender, "—")),
         ("Interpreters", str(interpreters)),
         ("Recurrence", recurrence_text),
-        ("Where", where or "—"),
+        ("Where", (where + (f" · {suite}" if suite and location is not None else "")) or "—"),
         ("Consumer", (consumer_payload and _person(consumer_payload)) or "—"),
         ("Rates", rates_text),
     ]
@@ -1001,8 +1151,20 @@ def build(client: Boostlingo, places: Places, args) -> dict:
         summary.append(("Invitees", ", ".join(r["name"] or r["email"] or r["phone"] for r in invite_payload) or "None"))
     if len(payloads) > 1:
         summary.insert(0, ("Bookings", f"{len(payloads)} appointments" + (", some identical copies" if len(payloads) > len(bookings) else ", differing only in date, time or language")))
+    # How long a requested interpreter has each booking before everyone else: by how far ahead it is from the broadcast
+    first_at = datetime.strptime(broadcast_at_utc, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) if broadcast_at_utc else None
+    rests = [rest_due(b["start"], first_at, tz_name) for b in bookings if b.get("start")] or [rest_due(None, first_at)]
+    requested_hours = hours_span([r["hours"] for r in rests])
+    held = f" (held to {BROADCAST_HOUR}:00 AM, since that falls at night)" if any(r["morning"] for r in rests) else ""
+    # Nobody requested: a gender that is required narrows who is invited; one that is preferred is invited first
+    gender_only, gender_first = GENDER_ONLY.get(gender, ""), GENDER_PREFERRED.get(gender, "")
+    to_all = (f"first to {gender_first} interpreters, and to everyone else eligible {requested_hours} later{held}" if gender_first
+              else f"to every eligible {gender_only + ' ' if gender_only else ''}interpreter except banned ones")
+    broadcast_all = (f"{gender_first} interpreters first, and everyone else eligible {requested_hours} later" if gender_first
+                     else f"all eligible {gender_only + ' ' if gender_only else ''}interpreters (banned ones skipped)")
     if broadcast:
-        who = f"only to {requested}" if requested else "to every eligible interpreter except banned ones"
+        who = (to_all if not requested else f"only to {requested}" if requested_mode == "only"
+               else f"first to {requested}, and to everyone else eligible {requested_hours} later{held}")
         when = f" at {_local_dt(broadcast_at, tz_name):%a, %b %d, %I:%M %p}".replace(" 0", " ") if broadcast_at_utc else " right after saving"
         summary.append(("After saving", f"Broadcast {who}{when}"))
 
@@ -1043,8 +1205,13 @@ def build(client: Boostlingo, places: Places, args) -> dict:
         "acct_rate": acct_rate, "int_rate": int_rate, "pay_options": PAY_OPTIONS, "acct_pay": acct_pay, "int_pay": int_pay,
         "automation": AUTOMATION, "auto_broadcast": auto_broadcast, "auto_confirm": auto_confirm,
         "system_broadcast": system_broadcast, "system_confirm": system_confirm, "broadcast": broadcast, "requested": requested,
+        "requested_mode": requested_mode, "requested_choice": requested_choice, "requested_default": requested_default,
+        "requested_ids": requested_ids,
+        "requested_hours": requested_hours, "requested_rule": requested_first_rule(), "broadcast_all": broadcast_all,
+        "fix_subject": fix_subject, "fix_description": fix_description, "fix_note": fix_note,
         "broadcast_when": broadcast_when, "broadcast_at": broadcast_at, "broadcast_at_utc": broadcast_at_utc, "broadcast_hour": BROADCAST_HOUR,
         "description": description, "notes": pm_notes, "interpreters": interpreters, "options_fields": options_fields,
+        "phone_example": PHONE_EXAMPLE, "invalid": [f["name"] for f in options_fields if f.get("valid") is False],
         "extra_rows": [{k: r[k] for k in ("dates", "start", "end", "duration", "lang_to", "copies")} for r in extra_rows],
         "bookings": [{k: b[k] for k in ("n", "when", "language", "duration", "ok", "copies", "short")} for b in bookings],
         "warnings": warnings,
@@ -1056,8 +1223,8 @@ def build(client: Boostlingo, places: Places, args) -> dict:
 
 
 JSON_KEYS = ("rules", "comm", "bookings", "onsite_options", "onsite_type", "sub_types", "sub_type", "consumer_options", "consumer",
-             "consumer_fill", "where", "loc_label", "start", "end", "duration", "time_mode", "rec_days", "missing", "missing_targets", "notes_list",
-             "warnings", "summary", "payload_json")
+             "consumer_fill", "where", "suite", "loc_label", "start", "end", "duration", "time_mode", "rec_days", "missing", "missing_targets", "notes_list",
+             "warnings", "summary", "payload_json", "invalid", "requested_default", "requested_mode", "requested_hours", "broadcast_all", "fix_subject", "fix_description", "fix_note")
 
 
 def as_json(ctx: dict) -> dict:

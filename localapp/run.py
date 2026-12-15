@@ -40,8 +40,10 @@ def main() -> None:
         print("Warning: BOOSTLINGO_EMAIL / BOOSTLINGO_PASSWORD are missing from .env; lookups will fail.")
     if not os.environ.get("IRCO_TOOLS_NO_BROWSER"):
         threading.Thread(target=lambda: (time.sleep(1.5), webbrowser.open(URL)), daemon=True).start()
+    application = lookup_app.create_app()
+    lookup_app.start_jobs()   # the timers: queued broadcasts, groups, the HealthTrio keep-alive, the mail check
     print(f"IRCO lookup is running at {URL}  (close this window to stop it)")
-    serve(lookup_app.app, host=HOST, port=PORT, threads=4, ident=None)
+    serve(application, host=HOST, port=PORT, threads=4, ident=None)
 
 
 if __name__ == "__main__":

@@ -1,10 +1,14 @@
 {% extends "base.html" %}
-{% block hero %}
-<section class="hero">
+{% block header %}
+<section class="page-head">
   <div class="wrap">
-    <h1>Look up in <span class="accent">Boostlingo</span></h1>
-    <p class="lead">An appointment number (or a whole “1234567890123 - Created” subject), a requester's email address, a person's name, or a street address. Details come straight from Boostlingo and aren't saved.</p>
-    <form class="search" method="get" action="{{ url_for('lookup') }}" role="search">
+    <div class="page-head-row">
+      <div class="page-head-text">
+        <h1>Look up in Boostlingo</h1>
+        <p class="lead">An appointment number (or a whole “1234567890123 - Created” subject), a requester's email address, a person's name, or a street address. Details come straight from Boostlingo and aren't saved.</p>
+      </div>
+    </div>
+    <form class="search" method="get" action="{{ url_for('lookup.lookup') }}" role="search">
       <input type="search" name="n" value="{{ number or '' }}" placeholder="Number, email address or name" aria-label="Appointment number, email address or name" autofocus>
       <button class="btn" type="submit">Look up</button>
     </form>

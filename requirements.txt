@@ -1,6 +1,5 @@
 python-dotenv
 requests
-boto3
 flask
 waitress
 tzdata

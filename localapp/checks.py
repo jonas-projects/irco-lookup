@@ -10,6 +10,10 @@ telephonic booking that never said who calls whom. `check_booking` returns a lis
 import re
 from datetime import datetime, timedelta
 
+from core import ids
+from core.text import LINK_PART, LINK_PENDING, is_scheduling_call, is_sign_language  # noqa: F401  (also used through this module)
+from core.timefmt import ISO_DURATION, clock
+
 MIN_MINUTES = 60                 # IRCO's minimum booking
 MCHD_MIN_MINUTES = 75            # Multnomah County Health Division books 1 hr 15 min minimum
 LONG_MINUTES = 5 * 60            # longer than this is usually an AM/PM or end-time slip...
@@ -19,13 +23,12 @@ SIMULTANEOUS_SOLO_MINUTES = 90   # simultaneous over this takes two interpreters
 MCHD_ACCOUNTS = ("multco health", "mchd")
 MECP_ACCOUNTS = ("mecp", "multnomah early childhood")
 
-ONSITE_TYPES = {1, 4, 5, 8}      # Onsite Consecutive, Simultaneous, Whisper, Onsite
-VIDEO_TYPES = {2, 6}             # Boostlingo's own video room: no outside link needed
-PHONE_TYPES = {3, 7}
-THIRD_PARTY_TYPE = 9             # Zoom, Teams, Meet...: the requester's link goes in the description
+ONSITE_TYPES = ids.ONSITE_TYPES   # Onsite Consecutive, Simultaneous, Whisper, Onsite
+VIDEO_TYPES = ids.VIDEO_TYPES     # Boostlingo's own video room: no outside link needed
+PHONE_TYPES = ids.PHONE_TYPES
+THIRD_PARTY_TYPE = ids.THIRD_PARTY   # Zoom, Teams, Meet...: the requester's link goes in the description
 
 URL = re.compile(r"https?://\S+|\b(?:zoom\.us|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com)/\S*", re.I)
-LINK_PENDING = re.compile(r"link\s+(?:to\s+be|will\s+be|is\s+being|pending|tba|tbd)|(?:to\s+be|will\s+be)\s+provided|awaiting\s+(?:the\s+)?link|no\s+link\s+yet", re.I)
 CLOCK = re.compile(r"\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*([ap])\.?m\b", re.I)
 TWO_INTERPRETERS = re.compile(r"\b(?:2|two)\s*(?:x\s*)?interpreters?\b|\bx\s?2\b|\b2\s?x\b", re.I)
 
@@ -53,10 +56,6 @@ def _clock(text: str) -> set[tuple[int, int]]:
     return out
 
 
-def _fmt(dt: datetime) -> str:
-    return dt.strftime("%I:%M %p").lstrip("0")
-
-
 def check_booking(*, start: datetime | None, end: datetime | None, translation_type_id, subject: str = "", description: str = "",
                   notes: str = "", address: str = "", account: str = "", copies: int | None = 1, simultaneous: bool | None = None,
                   details_known: bool = True) -> list[dict]:
@@ -70,7 +69,7 @@ def check_booking(*, start: datetime | None, end: datetime | None, translation_t
     text = " ".join(t for t in (subj, description, notes) if t)
     minutes = int((end - start).total_seconds() // 60) if start and end and end > start else 0
     if simultaneous is None:
-        simultaneous = translation_type_id == 4 or "simultaneous" in subj.lower()
+        simultaneous = translation_type_id == ids.ONSITE_SIMULTANEOUS or "simultaneous" in subj.lower()
 
     def add(code, level, text_):
         issues.append({"code": code, "level": level, "text": text_})
@@ -79,8 +78,8 @@ def check_booking(*, start: datetime | None, end: datetime | None, translation_t
     if start and end and minutes <= 0:
         add("ends_before_start", "warn", "The end time is not after the start time.")
     if 0 < minutes < MIN_MINUTES:
-        scheduling_call = mode == "phone" and any(a in acct for a in MECP_ACCOUNTS) and "call" in subj.lower()
-        if not scheduling_call:  # MECP's 15-minute scheduling phone calls are the one exception
+        scheduling_call = is_scheduling_call(subj) or (mode == "phone" and any(a in acct for a in MECP_ACCOUNTS) and "call" in subj.lower())
+        if not scheduling_call:  # 15-minute scheduling calls are the one exception
             add("short", "warn", f"Under 1 hour ({minutes} min). IRCO's minimum is 1 hour from the start time.")
     elif MIN_MINUTES <= minutes < MCHD_MIN_MINUTES and any(a in acct for a in MCHD_ACCOUNTS):
         add("mchd_short", "note", f"{minutes} min on a Multco Health Division booking; their minimum is 1 hr 15 min.")
@@ -88,7 +87,7 @@ def check_booking(*, start: datetime | None, end: datetime | None, translation_t
         hours = minutes / 60
         add("long", "warn", f"{hours:g} hours long. Check the end time and AM/PM unless this really is an all-day booking.")
     if start and (start.hour < EARLY_HOUR or start.hour >= LATE_HOUR):
-        add("odd_hour", "warn", f"Starts at {_fmt(start)}. Check AM/PM.")
+        add("odd_hour", "warn", f"Starts at {clock(start)}. Check AM/PM.")
     if simultaneous and minutes > SIMULTANEOUS_SOLO_MINUTES:
         single = copies is not None and copies < 2 if copies is not None else not TWO_INTERPRETERS.search(subj)
         if single:
@@ -99,7 +98,7 @@ def check_booking(*, start: datetime | None, end: datetime | None, translation_t
         booked = {(start.hour, start.minute), (end.hour, end.minute)}
         if mentioned and not (mentioned & booked):
             shown = ", ".join(f"{h % 12 or 12}:{m:02d} {'PM' if h >= 12 else 'AM'}" for h, m in sorted(mentioned))
-            add("time_mismatch", "note", f"The text mentions {shown}, but the booking is {_fmt(start)} – {_fmt(end)}. "
+            add("time_mismatch", "note", f"The text mentions {shown}, but the booking is {clock(start)} – {clock(end)}. "
                                          "A cloned booking often keeps the old time in its subject or description.")
 
     # --- How the interpreter joins ------------------------------------------------------------
@@ -114,13 +113,13 @@ def check_booking(*, start: datetime | None, end: datetime | None, translation_t
         if details_known and not has_url and not LINK_PENDING.search(text):
             add("no_link", "warn", "Third-party virtual booking with no meeting link. Put the requester's link in the description, "
                                    "or \"Meeting link to be provided\" while waiting for it.")
-        if not re.search(r"\blink\b|zoom|google meet|\bmeet\b|teams|webex", subj, re.I):
-            add("link_subject", "note", "Subject doesn't say where the link is. IRCO writes \"**Link in description**\" so interpreters "
-                                        "use the requester's link, not Boostlingo's room.")
+        if not re.search(r"\blink\s+(?:is\s+)?in\s+(?:the\s+)?description\b", subj, re.I) and not LINK_PENDING.search(subj):
+            add("link_subject", "note", f"Subject doesn't say where the link is. IRCO writes \"{LINK_PART}\" right after the platform "
+                                        "(\"Zoom: ...\") so interpreters use the requester's link, not Boostlingo's room.")
     elif mode == "phone":
         if not re.search(r"\bcall", text, re.I):
-            add("call_direction", "note", "Telephonic booking that doesn't say who calls whom. Put it in the subject "
-                                          "(\"Interpreter calls requester at …\").")
+            add("call_direction", "note", "Telephonic booking that doesn't say who calls whom. Put it in the subject and the description "
+                                          "(\"Interpreter please call requester at … upon start time\").")
     return issues
 
 
@@ -131,9 +130,8 @@ REQUESTED = re.compile(r"\b(?i:request(?:ing|ed|s)?)(?::\s*|\s+)(?:(?i:interpret
                        r"((?:[A-Z][\w'\-]+)(?:\s+[A-Z][\w'\-]+){0,3}(?:\s*(?:\bor\b|\band\b|&|/)\s*(?:[A-Z][\w'\-]+)(?:\s+[A-Z][\w'\-]+){0,3})*)")
 NAME_STOP = {"Call", "Reminder", "Needed", "If", "Please", "Only", "Interpreter", "Interpreters", "Female", "Male", "In", "Virtual",
              "Onsite", "Zoom", "Link", "No", "Not", "Travel", "Pay", "ASAP", "Asap"}
-NEW_STATES = {1, 2}       # Draft Approval, New: nobody has been invited yet
-OPEN_STATES = {3, 4}      # Broadcasted, Confirm Interpreters
-ISO_DURATION = re.compile(r"P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:[\d.]+S)?")
+NEW_STATES = ids.NOT_BROADCAST   # Draft Approval, New: nobody has been invited yet
+OPEN_STATES = ids.OPEN           # Broadcasted, Confirm Interpreters
 
 
 def requested_names(subject: str) -> list[str]:
@@ -190,7 +188,7 @@ def check_broadcast(*, state, in_state, start: datetime | None, subject: str, as
                            "text": f"Subject requests {' or '.join(names)}, but {', '.join(assigned)} is assigned."})
         elif not assigned and state in OPEN_STATES:
             issues.append({"code": "requested_open", "level": "note",
-                           "text": f"Subject requests {' or '.join(names)}. Check the broadcast went only to them."})
+                           "text": f"Subject requests {' or '.join(names)}. Check the broadcast went to them first."})
     return issues
 
 
@@ -226,7 +224,7 @@ def check_details(*, subject: str = "", description: str = "", notes: str = "", 
             in_address = suite is None and any(u.lower() in address.lower() for u in units)
             if not in_address:
                 add("unit_missing", "warn", f"The request mentions unit/suite \"{units[0]}\" but the address's second line is empty. "
-                                             "Interpreters have stood at the wrong door; put it in Suite/Room.")
+                                             "Interpreters have stood at the wrong door; put it in Apt/Suite/Room #.")
     if details_known and "conference" in subject.lower() and SCHOOL.search(acct) and "parking" not in text.lower():
         add("parking_note", "note", "School conference without a parking note. IRCO adds \"**Interpreter please arrive earlier to find "
                                     "parking and avoid being late**\" to the subject.")
@@ -247,12 +245,7 @@ def check_details(*, subject: str = "", description: str = "", notes: str = "", 
 # --- Cancellations -------------------------------------------------------------------------------
 CANCEL_HOURS = 24          # a requester's cancellation inside this is billable and the interpreter is paid...
 CANCEL_HOURS_SIGN = 48     # ...48 hours for ASL and CDI
-CANCELED_STATE = 8
-
-
-def is_sign_language(name: str) -> bool:
-    n = (name or "").lower()
-    return "(asl)" in n or "(cdi)" in n or n.strip() in ("asl", "cdi")
+CANCELED_STATE = ids.CANCELED
 
 
 def check_cancel(*, state, state_updated: datetime | None, start: datetime | None, language: str, assigned: list[str]) -> list[dict]:

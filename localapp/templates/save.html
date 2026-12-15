@@ -1,14 +1,10 @@
 {% extends "base.html" %}
+{% from "_ui.html" import page_header %}
 {% block title %}Save a payload – IRCO lookup{% endblock %}
-{% block hero %}
-<section class="hero day-hero">
-  <div class="wrap">
-    <p class="eyebrow">New appointment · save a copied payload</p>
-    <h1>Save to <span class="accent">Boostlingo</span></h1>
-    <p class="lead">Paste the payload copied from the New appointment preview (one appointment, or a list of them). You'll see what it contains, then confirm to create the appointment(s) in Boostlingo.</p>
-    <div class="actions"><a class="btn ghost small" href="{{ url_for('new_appointment') }}">Back to New appointment</a></div>
-  </div>
-</section>
+{% block header %}
+{% call page_header("Save a copied payload", "Paste the payload copied from the New appointment preview (one appointment, or a list of them). You'll see what it contains, then confirm to create the appointment(s) in Boostlingo.") %}
+<a class="btn ghost small" href="{{ url_for('new.page') }}">Back to New appointment</a>
+{% endcall %}
 {% endblock %}
 {% block content %}
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
@@ -22,10 +18,11 @@
       <strong>{{ r.label }}</strong>
       {% if r.ok %}<span>Created{% if r.number %} as appointment {{ r.number }}{% endif %}.{% if r.note %} {{ r.note }}{% endif %}
         {% if r.boostlingo_url %}<a href="{{ r.boostlingo_url }}" target="_blank" rel="noopener noreferrer">Open in Boostlingo</a>{% endif %}
-        {% if r.number %}· <a href="{{ url_for('lookup', n=r.number) }}">Open in IRCO lookup</a>{% endif %}</span>
-        {% if r.broadcast %}{% if r.broadcast.scheduled %}<span class="muted">Broadcast scheduled for {{ r.broadcast.due }}{% if r.broadcast.requested %}, only to {{ r.broadcast.requested }}{% endif %} (see <a href="{{ url_for('broadcasts_page') }}">Broadcasts</a>).</span>
+        {% if r.number %}· <a href="{{ url_for('lookup.lookup', n=r.number) }}">Open in IRCO lookup</a>{% endif %}</span>
+        {% if r.broadcast %}{% if r.broadcast.said and r.broadcast.ok %}<span class="muted" title="{{ r.broadcast.names | default([]) | join(', ') }}">{{ r.broadcast.said }}</span>
+        {% elif r.broadcast.scheduled %}<span class="muted">Broadcast scheduled for {{ r.broadcast.due }} (see <a href="{{ url_for('broadcasts.page') }}">Broadcasts</a>).</span>
         {% elif r.broadcast.ok %}<span class="muted" title="{{ r.broadcast.names | join(', ') }}">{% if r.broadcast.requested %}Broadcast only to {{ r.broadcast.names | join(', ') }}{% if r.broadcast.unmatched %} (not found: {{ r.broadcast.unmatched | join(', ') }}){% endif %}{% if r.broadcast.banned_names %} (banned, not invited: {{ r.broadcast.banned_names | join(', ') }}){% endif %}{% else %}Broadcast to {{ r.broadcast.sent }} interpreter{{ '' if r.broadcast.sent == 1 else 's' }}{% if r.broadcast.banned %} ({{ r.broadcast.banned }} banned skipped){% endif %}{% endif %}.</span>
-        {% else %}<span class="error">Created, but not broadcast: {{ r.broadcast.error }}</span>{% endif %}{% endif %}
+        {% else %}<span class="error">Created, but not broadcast: {{ r.broadcast.said or r.broadcast.error }}</span>{% endif %}{% endif %}
       {% else %}<span class="error">Not saved: {{ r.error }}</span>{% endif %}
     </li>
     {% endfor %}
@@ -56,12 +53,12 @@
   <ol class="bookings-list">
     {% for b in summary %}<li class="ok"><strong>{{ b.when }}</strong><span>{{ b.detail }}</span></li>{% endfor %}
   </ol>
-  <form method="post" action="{{ url_for('save_payload') }}">
+  <form method="post" action="{{ url_for('save.page') }}">
     <input type="hidden" name="payload" value="{{ payload_text }}">
     <input type="hidden" name="confirm" value="1">
     {% if duplicates %}<input type="hidden" name="acknowledge" value="1">{% endif %}
-    <label class="broadcast-opt"><input type="checkbox" name="broadcast" value="1" {{ 'checked' if broadcast }}> <strong>Broadcast after creating</strong> <span class="muted">· invites every interpreter Boostlingo lists as eligible, except banned ones; with a requested interpreter, only them</span></label>
-    <div class="broadcast-who"><label for="requested_confirm">Requested interpreter</label><input type="text" name="requested" id="requested_confirm" value="{{ requested or '' }}" placeholder="Name(s), e.g. Shayma or Amira"><span class="hint">Filled in, the broadcast goes only to the matching interpreter(s).</span></div>
+    <label class="broadcast-opt"><input type="checkbox" name="broadcast" value="1" {{ 'checked' if broadcast }}> <strong>Broadcast after creating</strong> <span class="muted">Invites every interpreter Boostlingo lists as eligible, except banned ones. A requested interpreter is invited first, or only.</span></label>
+    <div class="broadcast-who"><label for="requested_confirm">Requested interpreter</label><input type="text" name="requested" id="requested_confirm" value="{{ requested or '' }}" placeholder="Name(s), e.g. Shayma or Amira"><span class="hint">By full name. They are invited first (everyone else <span title="Everyone else waits {{ requested_rule }}.">{{ requested_hours }} later, the sooner it starts the sooner</span>) or only, as usual for the language, even if banned for the account.</span></div>
     <div class="broadcast-when">
       <span class="when-label">When</span>
       <label class="choice"><input type="radio" name="broadcast_when" value="now" {{ 'checked' if broadcast_when != 'later' }}> Right after saving</label>
@@ -71,18 +68,18 @@
     </div>
     <div class="nf-actions">
       <button class="btn" type="submit">Yes, save {{ summary | length }} to Boostlingo{{ ' anyway' if duplicates }}</button>
-      <a class="btn ghost" href="{{ url_for('save_payload') }}">Cancel</a>
+      <a class="btn ghost" href="{{ url_for('save.page') }}">Cancel</a>
     </div>
   </form>
 </section>
 {% else %}
 <section class="card pad">
   <h2>Payload</h2>
-  <form method="post" action="{{ url_for('save_payload') }}">
+  <form method="post" action="{{ url_for('save.page') }}">
     <label for="payload">The JSON from the preview's Payload box</label>
     <textarea class="code-box" name="payload" id="payload" rows="18" placeholder='{ "startTime": "...", ... }  or  [ {...}, {...} ]' required>{{ payload_text }}</textarea>
-    <label class="broadcast-opt"><input type="checkbox" name="broadcast" value="1"> <strong>Broadcast after creating</strong> <span class="muted">· invites every interpreter Boostlingo lists as eligible, except banned ones; with a requested interpreter, only them</span></label>
-    <div class="broadcast-who"><label for="requested">Requested interpreter</label><input type="text" name="requested" id="requested" value="" placeholder="Name(s), e.g. Shayma or Amira"><span class="hint">Filled in, the broadcast goes only to the matching interpreter(s).</span></div>
+    <label class="broadcast-opt"><input type="checkbox" name="broadcast" value="1"> <strong>Broadcast after creating</strong> <span class="muted">Invites every interpreter Boostlingo lists as eligible, except banned ones. A requested interpreter is invited first, or only.</span></label>
+    <div class="broadcast-who"><label for="requested">Requested interpreter</label><input type="text" name="requested" id="requested" value="" placeholder="Name(s), e.g. Shayma or Amira"><span class="hint">By full name. They are invited first (everyone else <span title="Everyone else waits {{ requested_rule }}.">{{ requested_hours }} later, the sooner it starts the sooner</span>) or only, as usual for the language, even if banned for the account.</span></div>
     <div class="broadcast-when">
       <span class="when-label">When</span>
       <label class="choice"><input type="radio" name="broadcast_when" value="now" checked> Right after saving</label>

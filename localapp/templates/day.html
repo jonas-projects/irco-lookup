@@ -1,20 +1,24 @@
 {% extends "base.html" %}
 {% block title %}{{ day.strftime('%a') }} {{ day.strftime('%b') }} {{ day.day }} – Day view – IRCO lookup{% endblock %}
 {% block wrap %}wide{% endblock %}
-{% block hero %}
-<section class="hero day-hero">
-  <div class="wrap wide">
-    <p class="eyebrow">Day view{% if day == today %} · Today{% endif %}</p>
-    <h1>{{ day.strftime('%A') }}, {{ day.strftime('%B') }} {{ day.day }}<span class="accent">{% if day.year != today.year %}, {{ day.year }}{% endif %}</span></h1>
-    <div class="day-nav">
-      <a class="btn ghost small" href="{{ url_for('day_view', **day_args(date=prev.isoformat())) }}">← {{ prev.strftime('%a') }}</a>
-      {% if day != today %}<a class="btn ghost small" href="{{ url_for('day_view', **day_args(date='')) }}">Today</a>{% endif %}
-      <a class="btn ghost small" href="{{ url_for('day_view', **day_args(date=next.isoformat())) }}">{{ next.strftime('%a') }} →</a>
-      <form method="get" class="day-pick">
-        {% for k, v in day_args(date='').items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
-        <input type="date" name="date" value="{{ day.isoformat() }}" aria-label="Pick a date">
-        <button class="btn small" type="submit">Go</button>
-      </form>
+{% block header %}
+<section class="page-head">
+  <div class="wrap">
+    <div class="page-head-row">
+      <div class="page-head-text">
+        <p class="kicker">Day view{% if day == today %} · Today{% endif %}</p>
+        <h1>{{ day.strftime('%A') }}, {{ day.strftime('%B') }} {{ day.day }}{% if day.year != today.year %}, {{ day.year }}{% endif %}</h1>
+      </div>
+      <div class="day-nav">
+        <a class="btn ghost small" href="{{ url_for('day.view', **day_args(date=prev.isoformat())) }}">← {{ prev.strftime('%a') }}</a>
+        {% if day != today %}<a class="btn ghost small" href="{{ url_for('day.view', **day_args(date='')) }}">Today</a>{% endif %}
+        <a class="btn ghost small" href="{{ url_for('day.view', **day_args(date=next.isoformat())) }}">{{ next.strftime('%a') }} →</a>
+        <form method="get" class="day-pick">
+          {% for k, v in day_args(date='').items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+          <input type="date" name="date" value="{{ day.isoformat() }}" aria-label="Pick a date">
+          <button class="btn ghost small" type="submit">Go</button>
+        </form>
+      </div>
     </div>
   </div>
 </section>
@@ -22,7 +26,7 @@
 {% block content %}
 <nav class="stats" aria-label="Filter by status">
   {% for key in ['needs', 'covered', 'flagged', 'canceled', 'archived', 'all'] %}
-  <a class="stat stat-{{ key }} {{ 'on' if show == key }}" href="{{ url_for('day_view', **day_args(show=key if show != key else '')) }}">
+  <a class="stat stat-{{ key }} {{ 'on' if show == key }}" href="{{ url_for('day.view', **day_args(show=key if show != key else '')) }}">
     <span class="stat-n">{{ counts[key] }}</span><span class="stat-label">{{ SHOW[key][0] }}</span>
   </a>
   {% endfor %}
@@ -45,7 +49,7 @@
     {% for o in options.account %}<option {{ 'selected' if o == account }}>{{ o }}</option>{% endfor %}
   </select>
   <button class="btn" type="submit">Filter</button>
-  {% if filtered or show != 'active' %}<a class="btn ghost" href="{{ url_for('day_view', date=day.isoformat()) }}">Clear</a>{% endif %}
+  {% if filtered or show != 'active' %}<a class="btn ghost" href="{{ url_for('day.view', date=day.isoformat()) }}">Clear</a>{% endif %}
 </form>
 
 <p class="count muted">
@@ -93,8 +97,8 @@
         <div class="b-side">
           <span class="pill status-pill">{{ x.status }}</span>
           <span class="links">
-            <a class="btn ghost small" href="{{ url_for('lookup', n=x.number) }}">Details</a>
-            <a class="btn small" href="{{ x.boostlingo_url }}" target="_blank" rel="noopener noreferrer">Boostlingo</a>
+            <a class="btn quiet small" href="{{ url_for('lookup.lookup', n=x.number) }}">Details</a>
+            <a class="btn quiet small" href="{{ x.boostlingo_url }}" target="_blank" rel="noopener noreferrer">Boostlingo</a>
           </span>
         </div>
       </li>

@@ -1,0 +1,375 @@
+{
+ "left": [],
+ "missing": [],
+ "payloads": [
+  {
+   "appointmentStateId": 0,
+   "appointmentStateName": null,
+   "appointmentTypeId": 1,
+   "autoBroadcastingEnabled": null,
+   "autoConfirmConflictedEnabled": null,
+   "autoConfirmEnabled": null,
+   "bookingChannel": 1,
+   "changedCustomFieldIds": null,
+   "changedProperties": null,
+   "clientAccountId": 552403,
+   "clientCompanyId": 4424,
+   "clientCompanyName": "Example School Program",
+   "clientCompanyNotes": null,
+   "clientRequiredName": "Requester One",
+   "consumer": {
+    "birthDate": null,
+    "canContact": false,
+    "companyAccountId": 4424,
+    "consumerTypeId": 2,
+    "email": null,
+    "employer": null,
+    "firstName": "Group meeting",
+    "genderId": null,
+    "id": 0,
+    "incidentDate": null,
+    "isPublic": false,
+    "lastName": null,
+    "mobilePhone": null,
+    "mrn": null,
+    "phone": null,
+    "pmi": null
+   },
+   "description": "Requester: Requester One 503-555-0101\nFamily Contact: 503-555-0109",
+   "duration": "PT1H15M",
+   "editableProperties": [
+    {
+     "attribute": "None",
+     "name": "AppointmentType"
+    },
+    {
+     "attribute": "None",
+     "name": "ClientCompany"
+    },
+    {
+     "attribute": "None",
+     "name": "ClientAccount"
+    },
+    {
+     "attribute": "None",
+     "name": "Subject"
+    },
+    {
+     "attribute": "None",
+     "name": "Description"
+    },
+    {
+     "attribute": "None",
+     "name": "Notes"
+    },
+    {
+     "attribute": "None",
+     "name": "LanguageFrom"
+    },
+    {
+     "attribute": "None",
+     "name": "LanguageTo"
+    },
+    {
+     "attribute": "None",
+     "name": "ServiceType"
+    },
+    {
+     "attribute": "None",
+     "name": "TranslationType"
+    },
+    {
+     "attribute": "None",
+     "name": "RecordId"
+    },
+    {
+     "attribute": "None",
+     "name": "Priority"
+    },
+    {
+     "attribute": "None",
+     "name": "InterpreterPriority"
+    },
+    {
+     "attribute": "None",
+     "name": "StartTime"
+    },
+    {
+     "attribute": "None",
+     "name": "EndTime"
+    },
+    {
+     "attribute": "None",
+     "name": "Timezone"
+    },
+    {
+     "attribute": "None",
+     "name": "RecurrenceSettings"
+    },
+    {
+     "attribute": "None",
+     "name": "Location"
+    },
+    {
+     "attribute": "None",
+     "name": "ServiceSubType"
+    },
+    {
+     "attribute": "None",
+     "name": "Consumer"
+    },
+    {
+     "attribute": "None",
+     "name": "InterpreterRateSettings"
+    },
+    {
+     "attribute": "None",
+     "name": "ClientRateSettings"
+    },
+    {
+     "attribute": "None",
+     "name": "NumberOfInterpreters"
+    },
+    {
+     "attribute": "None",
+     "name": "GenderPreference"
+    },
+    {
+     "attribute": "None",
+     "name": "AutoBroadcasting"
+    },
+    {
+     "attribute": "None",
+     "name": "AutoConfirm"
+    },
+    {
+     "attribute": "None",
+     "name": "CustomField"
+    },
+    {
+     "attribute": "None",
+     "name": "CallAppointmentPaymentSettings"
+    },
+    {
+     "attribute": "None",
+     "name": "Invitees"
+    },
+    {
+     "attribute": "None",
+     "name": "NumberOfTrainers"
+    }
+   ],
+   "endTime": "2030-01-07T18:45:00Z",
+   "fieldData": [
+    {
+     "fieldId": 1307,
+     "value": "503-555-0101"
+    },
+    {
+     "fieldId": 3300,
+     "value": [
+      6444
+     ]
+    },
+    {
+     "fieldId": 8868,
+     "value": "XX"
+    }
+   ],
+   "genderPreferenceId": 5,
+   "id": null,
+   "interpreterPriorityId": 1,
+   "interpreterSpecialPriority": null,
+   "invitees": null,
+   "invoiceBillablePartyId": null,
+   "isClientCompanyDeleted": false,
+   "isOPIInterpretation": false,
+   "isOnsiteOrThirdPartyInterpretation": true,
+   "isVRIInterpretation": false,
+   "keepConflictedInterpretersScheduled": false,
+   "languageFromId": 9,
+   "languageToId": 35,
+   "location": {
+    "addressLine1": "200 Example Ave",
+    "addressLine2": null,
+    "city": "Gresham",
+    "companyAccountLocationId": null,
+    "companyAccountLocationName": null,
+    "countryId": 185,
+    "displayName": "200 Example Ave, Gresham, OR 97030, USA",
+    "isUsa": true,
+    "latitude": 45.5,
+    "longitude": -122.43,
+    "name": "200 Example Ave",
+    "placeId": "fake-place-1",
+    "state": "OR",
+    "streetAddress": "200 Example Ave, Gresham, OR 97030, USA",
+    "suite": null,
+    "zipCode": "97030",
+    "zoneId": null
+   },
+   "notes": null,
+   "numberOfInterpreters": 1,
+   "numberOfTrainers": 0,
+   "otherServiceSubType": null,
+   "overrideWorkflow": false,
+   "parentAppointmentId": null,
+   "priorityId": 1,
+   "qualificationRequirements": null,
+   "rateSettings": null,
+   "recalculateInterpreterRates": false,
+   "recordId": null,
+   "recurrenceSettings": {
+    "dayOfMonth": null,
+    "daysOfWeek": 10,
+    "recurrenceAppointmentsNumber": 4,
+    "recurrenceId": 2,
+    "recurrenceInterval": 1,
+    "recurrenceUntil": null,
+    "weekOfMonth": null
+   },
+   "scheduledCallClientPaymentOptionSystemSetting": null,
+   "scheduledCallInterpreterPaymentOptionSystemSetting": null,
+   "serviceSubTypeId": null,
+   "serviceTypeId": 20,
+   "specialPriority": null,
+   "startTime": "2030-01-07T17:30:00Z",
+   "subject": "In person at Example Program Office for an IEP meeting | Reminder Call Needed 1 day before meeting",
+   "suggestedClientPriorityId": null,
+   "suggestedInterpreterPriorityId": null,
+   "timezone": "America/Los_Angeles",
+   "trainingFieldPolicyId": null,
+   "translationTypeId": 1
+  }
+ ],
+ "query": [
+  [
+   "account",
+   "4424"
+  ],
+  [
+   "comm",
+   "onsite"
+  ],
+  [
+   "onsite_type",
+   "1"
+  ],
+  [
+   "lang_from",
+   "9"
+  ],
+  [
+   "lang_to",
+   "35"
+  ],
+  [
+   "gender",
+   "5"
+  ],
+  [
+   "appointment_type",
+   "1"
+  ],
+  [
+   "service_type",
+   "20"
+  ],
+  [
+   "priority",
+   "1"
+  ],
+  [
+   "interpreter_priority",
+   "1"
+  ],
+  [
+   "interpreters",
+   "1"
+  ],
+  [
+   "requester",
+   "552403"
+  ],
+  [
+   "subject",
+   "In person at Example Program Office for an IEP meeting | Reminder Call Needed 1 day before meeting"
+  ],
+  [
+   "description",
+   "Requester: Requester One 503-555-0101\nFamily Contact: 503-555-0109"
+  ],
+  [
+   "tz",
+   "America/Los_Angeles"
+  ],
+  [
+   "start",
+   "09:30"
+  ],
+  [
+   "end",
+   "10:45"
+  ],
+  [
+   "time_mode",
+   "end"
+  ],
+  [
+   "recurrence",
+   "2"
+  ],
+  [
+   "rec_every",
+   "1"
+  ],
+  [
+   "rec_restrict",
+   "count"
+  ],
+  [
+   "rec_count",
+   "4"
+  ],
+  [
+   "rec_days",
+   "2"
+  ],
+  [
+   "rec_days",
+   "8"
+  ],
+  [
+   "place",
+   "google:fake-place-1"
+  ],
+  [
+   "place_q",
+   "200 Example Ave, Gresham, OR 97030, USA"
+  ],
+  [
+   "consumer_type",
+   "2"
+  ],
+  [
+   "c_first",
+   "Group meeting"
+  ],
+  [
+   "cf_1307",
+   "503-555-0101"
+  ],
+  [
+   "cf_3300",
+   "6444"
+  ],
+  [
+   "cf_8868",
+   "XX"
+  ],
+  [
+   "dates",
+   "2030-01-07"
+  ]
+ ]
+}

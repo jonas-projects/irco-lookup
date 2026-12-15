@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% from "_ui.html" import page_header, pill, notice, fold, empty %}
+{% block title %}Watches – IRCO lookup{% endblock %}
+{% block wrap %}wide{% endblock %}
+{% block header %}
+{% call page_header("Watches", "Appointments followed until something happens to them: an interpreter confirms, it is still unfilled before the start, it is canceled or its status changes, or the time you set for a reminder comes. Then the appointment moves to Needs you, with your note.") %}
+<button class="btn ghost small watch-check" type="button" data-url="{{ url_for('watches.check') }}">Check now</button>
+{% endcall %}
+{% endblock %}
+{% macro edit_form(w) %}
+  <form class="watch-edit-form field-grid mt-s">
+    <div class="span2"><label for="note-{{ w.id }}">Your note</label><textarea id="note-{{ w.id }}" name="note" rows="3" maxlength="{{ note_length }}">{{ w.note }}</textarea></div>
+    {% if w.can_remind %}<div><label for="remind-{{ w.id }}">{{ 'Remind me again at' if w.status == 'fired' else 'Remind me at' }}{% if w.kind != 'reminder' or w.status == 'fired' %} <span class="muted">(optional)</span>{% endif %}</label><input type="datetime-local" id="remind-{{ w.id }}" name="remind_at" value="{{ w.remind_local if w.status == 'watching' }}"></div>{% endif %}
+    <div class="actions span2"><button class="btn small" type="submit">Save</button> <button class="btn quiet small watch-edit-cancel" type="button">Cancel</button> <span class="small edit-status" role="status"></span></div>
+  </form>
+{% endmacro %}
+{% block content %}
+<div id="watches" data-edit="{{ url_for('watches.edit') }}" data-settle="{{ url_for('watches.settle') }}" data-billing="{{ url_for('lookup.billing') }}">
+<p class="small muted" id="watch-status" role="status">{% if not running %}The timer is off in this copy (IRCO_TOOLS_NO_SCHEDULER): press Check now to look.{% elif minutes > 0 %}Checked every {{ minutes | round(0) | int }} minutes while IRCO lookup runs{% if checked %}; last at {{ checked }}{% endif %}.{% else %}The timed check is off (IRCO_TOOLS_WATCH_MINUTES is 0): press Check now to look.{% endif %}</p>
+
+<section class="card pad">
+  <h2>Needs you ({{ fired | length }})</h2>
+  {% for w in fired %}
+  <article class="watch-item mt-s" data-id="{{ w.id }}" data-appointment="{{ w.appointment_id }}">
+    <p class="tight"><strong>{{ w.event.text }}</strong> {{ pill("Reminder" if w.event.reminder else w.kind_text) }}{% if w.purpose_text %} {{ pill("Scheduling call", "info") }}{% endif %}</p>
+    <p class="small muted tight">Appointment {{ w.number }}{% if w.when %} · {{ w.when }}{% endif %}{% if w.account %} · {{ w.account }}{% endif %} · {{ w.since }}
+      · <a href="{{ url_for('lookup.lookup', n=w.number) }}">Details</a> · <a href="{{ w.boostlingo_url }}" target="_blank" rel="noopener noreferrer">Boostlingo</a></p>
+    {% if w.subject %}<p class="small tight">{{ w.subject }}</p>{% endif %}
+    {% if w.note %}<p class="small tight note-text"><strong>Note:</strong> {{ w.note }}</p>{% endif %}
+    {% if w.email %}{% set m = w.email %}
+    <div class="mail-draft" data-to="{{ m.to }}">
+      <p class="small"><strong>Email the interpreter</strong>{% if m.to %} <span class="muted">{{ m.to }}</span>{% else %} <span class="error-text">no email address in their Boostlingo profile: find it there</span>{% endif %}</p>
+      <input type="text" class="draft-subject" value="{{ m.subject }}" aria-label="Email subject">
+      <textarea class="draft-body" rows="10" aria-label="Email body">{{ m.body }}</textarea>
+      <div class="actions">{% if m.to %}<a class="btn small mail-link" href="mailto:{{ m.to }}">Open in mail</a> <button type="button" class="btn ghost small copy-to">Copy address</button>{% endif %}
+        <button type="button" class="btn ghost small copy-subject">Copy subject</button> <button type="button" class="btn ghost small copy-body">Copy body</button> <span class="small muted copy-note" role="status"></span></div>
+    </div>
+    <div class="actions">
+      <button class="btn ghost small watch-billing" type="button">Set the interpreter's pay to 15 min</button>
+      <span class="small billing-confirm" hidden><span class="billing-text"></span> <button class="btn small billing-yes" type="button">Yes, set it</button> <button class="btn quiet small billing-no" type="button">Cancel</button></span>
+      <span class="small billing-status" role="status"></span>
+    </div>
+    {% elif w.interpreter.name %}
+    <p class="small tight">{{ w.interpreter.name }}{% if w.interpreter.email %} · {{ w.interpreter.email }}{% endif %}{% if w.interpreter.phone %} · {{ w.interpreter.phone }}{% endif %}</p>
+    {% endif %}
+    <div class="actions">
+      <button class="btn {{ 'ghost ' if w.email }}small watch-settle" type="button" data-status="done">Done</button>
+      <button class="btn quiet small watch-edit-open" type="button">{{ 'Edit or remind me later' if w.event.reminder else 'Edit note' }}</button>
+      <span class="small muted settle-status" role="status"></span>
+    </div>
+    <div class="watch-edit" data-for="{{ w.id }}" hidden>{{ edit_form(w) }}</div>
+  </article>
+  {% else %}{{ empty("Nothing needs you. A watch moves here when its event happens or its reminder is due.") }}{% endfor %}
+</section>
+
+<section class="card pad mt">
+  <h2>Watch an appointment</h2>
+  <p class="small muted tight">Any appointment, yours or another scheduler's: say what to watch for, and when to remind you if nothing has happened by then.</p>
+  <form class="watch-add field-grid mt-s" action="{{ url_for('watches.add') }}">
+    <div><label for="watch-number">Appointment number</label><input type="text" id="watch-number" name="number" value="{{ number }}" inputmode="numeric" autocomplete="off" placeholder="13 digits, as in Boostlingo"></div>
+    <div><label for="watch-kind">Watch until</label><select id="watch-kind" name="kind">{% for k, label in kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></div>
+    <div><label for="watch-hours">Hours before the start (unfilled)</label><input type="text" id="watch-hours" name="hours" value="{{ default_hours }}" inputmode="decimal"></div>
+    <div><label for="watch-remind">Remind me at <span class="muted" id="watch-remind-optional">(optional)</span></label><input type="datetime-local" id="watch-remind" name="remind_at"></div>
+    <div class="span2"><label for="watch-note">Your note: what you're waiting for, what to do then</label><textarea id="watch-note" name="note" rows="3" maxlength="{{ note_length }}" placeholder="e.g. Requester asked for an update; another scheduler is finding an interpreter. Write back once someone confirms."></textarea></div>
+    <div class="actions span2"><button class="btn" type="submit">Watch</button> <span class="small add-status" role="status"></span></div>
+  </form>
+  <p class="small muted mt-s">Only reads Boostlingo. A reminder's time is Pacific. The list is kept in {{ path }}.</p>
+</section>
+
+<section class="card pad mt">
+  <h2>Watching ({{ watching | length }})</h2>
+  {% if watching %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Appointment</th><th>Watching for</th><th>Since</th><th></th></tr></thead>
+    <tbody>
+    {% for w in watching %}
+    <tr data-id="{{ w.id }}">
+      <td><strong>{{ w.number }}</strong>{% if w.when %} · {{ w.when }}{% endif %}{% if w.account %}<br><span class="muted small">{{ w.account }}</span>{% endif %}
+        {% if w.subject %}<br><span class="small">{{ w.subject }}</span>{% endif %}{% if w.note %}<br><span class="small note-text"><strong>Note:</strong> {{ w.note }}</span>{% endif %}</td>
+      <td>{{ w.kind_text }}{% if w.remind_text %}<br><span class="small">Reminder: {{ w.remind_text }}</span>{% endif %}{% if w.purpose_text %}<br><span class="muted small">{{ w.purpose_text }}</span>{% endif %}</td>
+      <td class="nowrap">{{ w.since }}</td>
+      <td class="nowrap"><a class="btn quiet small" href="{{ url_for('lookup.lookup', n=w.number) }}">Details</a>
+        <button class="btn quiet small watch-edit-open" type="button">Edit</button>
+        <button class="btn quiet small watch-settle" type="button" data-status="stopped">Stop watching</button> <span class="small settle-status" role="status"></span></td>
+    </tr>
+    <tr class="watch-edit" data-for="{{ w.id }}" hidden><td colspan="4">{{ edit_form(w) }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}{{ empty("Nothing is being watched. Add an appointment above; a scheduling call is watched on its own once it is saved.") }}{% endif %}
+</section>
+
+
+{% if settled %}
+{% call fold("Settled lately (" ~ (settled | length) ~ ")") %}
+<ul class="small">
+  {% for w in settled %}<li>{{ w.number }}{% if w.when %} · {{ w.when }}{% endif %}: {{ w.kind_text }} · {{ {'done': 'done', 'stopped': 'stopped watching', 'ended': (w.event.text if w.event else 'ended')}.get(w.status, w.status) }} · {{ w.since }}</li>{% endfor %}
+</ul>
+{% endcall %}
+{% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('static', filename='js/pages/watches.js') }}"></script>{% endblock %}

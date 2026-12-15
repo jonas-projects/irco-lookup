@@ -18,16 +18,13 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import re
 import threading
 import time
 from datetime import date, datetime, timezone
-from pathlib import Path
+import settings
 
-HOME = Path(os.environ.get("IRCO_TOOLS_HOME") or Path.home() / ".irco-tools")   # where IRCO lookup keeps its files
-
-FOLDER = HOME / "ohp-check"
+FOLDER = settings.OHP_FOLDER   # in the folder where IRCO lookup keeps its files
 HEADERS = ["Name", "Start", "End", "Birth Date", "Member ID", "Product", "Code", "Note"]   # Member ID as HealthTrio writes it (EN701G1H_BRG), Product the benefit plan, Code the bare id
 MEMBER_ID = re.compile(r"^[A-Za-z0-9]{6,12}$")
 _lock = threading.Lock()

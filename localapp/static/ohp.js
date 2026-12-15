@@ -16,7 +16,7 @@
       box.querySelector(".ohp-progress").textContent = d.done + " of " + d.total + " checked";
       const a = box.querySelector(".ohp-active"); if (a) a.textContent = d.active + " active";
       box.querySelector(".ohp-note").textContent = d.note || "";
-      box.querySelector(".progress-bar").style.width = (d.total ? Math.floor(100 * d.done / d.total) : 0) + "%";
+      const bar = box.querySelector("progress"); if (bar) { bar.max = d.total || 1; bar.value = d.total ? d.done : 0; }
       if (d.state === "running") anyRunning = true;
       else if (box.dataset.state === "running") { box.dataset.state = d.state; location.reload(); return; }
     }

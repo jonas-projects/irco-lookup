@@ -1,15 +1,26 @@
-"""Read-only Boostlingo client for IRCO's scheduling system.
+"""Boostlingo client for IRCO's scheduling system.
 
 Uses the same API as the web app at https://irco.interpretmanager.com (see
 the Boostlingo API Reference doc). Signs in with your own login; the token is
-kept in memory only. Everything reads, except save_appointment and broadcast,
-which the New appointment page's Save button uses after the scheduler confirms.
+kept in memory only.
+
+Three methods write: save_appointment (create), update_appointment (edit) and
+broadcast (invite interpreters). All three go through _write, and nothing else
+does. Everything else reads, including the searches that are sent as POST.
+
+Dry run: with IRCO_TOOLS_DRY_RUN set (or dry_run=True), _write sends nothing.
+It keeps what would have been sent and answers as Boostlingo answers a success,
+so a development copy can go through a save without creating anything.
 """
 
+import collections
 import json
+import os
 import threading
 import time
-from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
 
 import requests
 
@@ -22,8 +33,26 @@ class BoostlingoError(Exception):
     pass
 
 
+def dry_run_asked() -> bool:
+    """Whether IRCO_TOOLS_DRY_RUN asks for a dry run: any value except none, 0, no, false or off."""
+    return (os.environ.get("IRCO_TOOLS_DRY_RUN") or "").strip().lower() not in ("", "0", "no", "false", "off")
+
+
 class Boostlingo:
-    def __init__(self, base_url: str, email: str, password: str):
+    def __init__(self, base_url: str, email: str, password: str, dry_run: bool | None = None, dry_log: str | Path | None = None):
+        """dry_run: send no write (see _write); left out, IRCO_TOOLS_DRY_RUN decides, so every client made in a
+        development copy is dry however it was made. dry_log: a file that gets one line per write not sent."""
+        self.dry_run = dry_run_asked() if dry_run is None else bool(dry_run)
+        self.dry_log = Path(dry_log) if dry_log else None
+        self.dry_writes: collections.deque[dict] = collections.deque(maxlen=200)   # the latest writes not sent
+        self._dry_count = 0
+        self._dry_lock = threading.Lock()
+        if self.dry_run and self.dry_log:   # carry on counting where this folder's file ends, so a made-up id isn't given twice
+            try:
+                with self.dry_log.open(encoding="utf-8") as f:
+                    self._dry_count = sum(1 for _ in f)
+            except OSError:
+                pass
         self.base_url = base_url.rstrip("/")
         self.email = email
         self.password = password
@@ -32,6 +61,7 @@ class Boostlingo:
         self._dicts = None
         self._dicts_at = 0.0
         self._cache: dict[str, tuple[float, object]] = {}  # other slow-changing lookups, by name
+        self._genders: dict[int, str] = {}                  # interpreters' genders by id, read once each
         self._lock = threading.Lock()
 
     # --- sign-in and requests -----------------------------------------------------
@@ -66,6 +96,8 @@ class Boostlingo:
             return self._token
 
     def _request(self, method: str, path: str, q: dict | None = None, body: dict | None = None):
+        if self.dry_run and self._dry_id(q, body):
+            raise BoostlingoError("That appointment exists only in this dry run; nothing was sent to Boostlingo.")
         for attempt in (1, 2):
             params = {"q": json.dumps(q, separators=(",", ":"))} if q is not None else None
             try:
@@ -170,6 +202,71 @@ class Boostlingo:
         items = [h for h in (found.get("history") if isinstance(found, dict) else found) or [] if isinstance(h, dict)]
         return sorted(items, key=lambda h: str(h.get("dateOccured") or ""))
 
+    def appointment(self, appointment_id: int) -> dict:
+        """The full record of one appointment by its Boostlingo id ({} when Boostlingo answers with nothing)."""
+        return self._request("GET", "/api/web/appointment/appointment", q={"appointmentId": appointment_id}) or {}
+
+    def appointments_by_id(self, ids: list[int]) -> list[dict]:
+        """The appointment list's rows (state, times, assigned interpreters) for these ids."""
+        found = self._request("POST", "/api/web/appointment/appointments", body={"appointmentIds": ids}) or {}
+        return [r for r in found.get("appointments") or [] if isinstance(r, dict)]
+
+    def own_company_id(self) -> int | None:
+        """IRCO's own company account in Boostlingo (the signed-in user's), which its user lists are read by."""
+        def fetch():
+            found = self._request("GET", "/api/web/account/data") or {}
+            return found.get("companyAccountId") if isinstance(found, dict) else None
+        return self._cached("own-company", fetch, DICTIONARY_MAX_AGE)
+
+    def interpreters(self, language_id: int | None = None) -> list[dict]:
+        """IRCO's active interpreters as [{"id", "name"}] (the id an eligible list and a broadcast use; the name as
+        Boostlingo shows it), every one or those listed for a language. Locked accounts are left out: they are never
+        eligible. GET company-users/users/{company} in pages of 1000, kept for a few hours."""
+        def fetch():
+            company = self.own_company_id()
+            if not company:
+                return []
+            people, page = [], 1
+            while True:
+                q = {"pageSize": 1000, "pageIndex": page, **({"language": [int(language_id)]} if language_id else {})}
+                found = self._request("GET", f"/api/web/company-users/users/{int(company)}", q=q) or {}
+                items = found.get("items") or [] if isinstance(found, dict) else []
+                people += [{"id": i["id"], "name": str(i.get("requiredName") or i.get("fullName") or "").strip()}
+                           for i in items if isinstance(i, dict) and i.get("id") and not i.get("isLocked")]
+                if page >= int(found.get("totalPages") or 1) or not items:
+                    return [p for p in people if p["name"]]
+                page += 1
+        return self._cached(f"interpreters:{language_id or 'all'}", fetch, DICTIONARY_MAX_AGE)
+
+    def interpreter_genders(self, ids) -> dict[int, str]:
+        """Each interpreter's gender as their profile gives it ("male", "female"; "" when it gives none), by the id an
+        eligible list or appointment row carries. The eligible list doesn't say, so each profile is read
+        (GET profile/profile-details/{id}, a few at a time) and kept in memory for as long as the app runs."""
+        wanted = [int(i) for i in dict.fromkeys(ids)]
+        with self._lock:
+            missing = [i for i in wanted if i not in self._genders]
+
+        def one(interpreter_id: int) -> tuple[int, str]:
+            found = self._request("GET", f"/api/web/profile/profile-details/{interpreter_id}") or {}
+            gender = found.get("gender") if isinstance(found, dict) else None
+            return interpreter_id, str((gender or {}).get("name") or "").strip().lower() if isinstance(gender, dict) else ""
+
+        if missing:
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                got = list(pool.map(one, missing))
+            with self._lock:
+                self._genders.update(got)
+        with self._lock:
+            return {i: self._genders.get(i, "") for i in wanted}
+
+    def interpreter_contact(self, interpreter_id: int) -> dict:
+        """An interpreter's name, email and mobile phone from their profile ({} when Boostlingo has none). The id is the
+        one an appointment row's `interpreters` carry."""
+        found = self._request("GET", f"/api/web/profile/profile-details/{int(interpreter_id)}") or {}
+        if not isinstance(found, dict):
+            return {}
+        return {"name": str(found.get("requiredName") or ""), "email": str(found.get("email") or ""), "phone": str(found.get("phoneMobile") or "")}
+
     def find_appointment(self, number: str) -> dict | None:
         """The full appointment record for an appointment number (accountUniqueId), or None."""
         found = self._request("POST", "/api/web/appointment/appointments",
@@ -177,7 +274,13 @@ class Boostlingo:
         rows = [r for r in found.get("appointments") or [] if str(r.get("accountUniqueId")) == number]
         if not rows:
             return None
-        return self._request("GET", "/api/web/appointment/appointment", q={"appointmentId": rows[0]["id"]})
+        record = self._request("GET", "/api/web/appointment/appointment", q={"appointmentId": rows[0]["id"]})
+        # The record leaves invited interpreters unnamed; the list row names everyone, so fill them in by id.
+        named = {i.get("id"): i.get("name") for i in rows[0].get("interpreters") or [] if isinstance(i, dict) and i.get("name")}
+        for i in (record.get("interpreters") if isinstance(record, dict) else None) or []:
+            if isinstance(i, dict) and not i.get("name") and named.get(i.get("id")):
+                i["name"] = named[i["id"]]
+        return record
 
     # --- what the New Appointment form reads (all GET; nothing is saved) ---------------
 
@@ -277,11 +380,13 @@ class Boostlingo:
         found = self._request("GET", f"/api/web/consumers/consumer/{int(consumer_id)}")
         return found if isinstance(found, dict) and found.get("id") else None
 
+    SAVE_PATH = "/api/web/appointment/appointment-edit"   # creating and editing post to the same address
+
     def save_appointment(self, payload: dict) -> tuple[int, object]:
         """Create an appointment: POST the AppointmentSaveModel exactly as Boostlingo's New Appointment
         form does. Returns (HTTP status, response body as JSON or text); nothing is raised for a refusal,
         so the caller can show Boostlingo's own message."""
-        return self._write("/api/web/appointment/appointment-edit", payload)
+        return self._write(self.SAVE_PATH, payload)
 
     def eligible_interpreters(self, appointment_id: int) -> dict:
         """The roster Boostlingo's Add interpreter dialog lists for an appointment, in one page: every
@@ -368,9 +473,30 @@ class Boostlingo:
         })
         return body
 
+    # --- an appointment's billing: the rate on the account's invoice and on each interpreter's ---------------
+
+    def invoice(self, appointment_id: int) -> dict:
+        """The appointment's Invoice tab: clientInvoice (the account's rate and amount), interpreterInvoices (one per
+        interpreter on it, each with appointmentInterpreterId and its rate), and expenseSettings."""
+        if int(appointment_id) < 0:
+            raise BoostlingoError("That appointment exists only in this dry run; nothing was sent to Boostlingo.")
+        found = self._request("GET", f"/api/web/appointment/invoice/{int(appointment_id)}")
+        if not isinstance(found, dict) or not isinstance(found.get("clientInvoice"), dict):
+            raise BoostlingoError("Boostlingo didn't return the appointment's invoice.")
+        return found
+
+    def update_invoice_rate(self, appointment_id: int, rate: dict, client_option, interpreter_option,
+                            appointment_interpreter_id: int | None = None) -> tuple[int, object]:
+        """Save a changed rate the way the Invoice tab's rate dialog does: the account's with no interpreter id, an
+        interpreter's with their appointmentInterpreterId. `rate` is the one invoice() returned, changed; the two
+        options are the scheduled-call payment options from its expenseSettings, sent back as they were."""
+        path = f"/api/web/appointment/invoice/{int(appointment_id)}" + (f"/{int(appointment_interpreter_id)}" if appointment_interpreter_id else "")
+        return self._write(path + "?q=null", {"rateInvoice": rate, "scheduledCallClientPaymentOption": client_option,
+                                              "scheduledCallInterpreterPaymentOption": interpreter_option})
+
     def update_appointment(self, payload: dict) -> tuple[int, object]:
         """Save an edit_payload the way the form's Update button does. Returns (HTTP status, body)."""
-        return self._write("/api/web/appointment/appointment-edit", payload)
+        return self._write(self.SAVE_PATH, payload)
 
     def broadcast(self, appointment_id: int, interpreter_ids: list[int]) -> tuple[int, object]:
         """Invite interpreters to an appointment, exactly as the dialog's Broadcast button does:
@@ -380,6 +506,9 @@ class Boostlingo:
             "appointmentId": int(appointment_id), "action": 2, "actionInterpreterIds": [int(i) for i in interpreter_ids]})
 
     def _write(self, path: str, payload: dict) -> tuple[int, object]:
+        """The one place a write to Boostlingo is sent from. Returns (HTTP status, body)."""
+        if self.dry_run:
+            return self._dry_write(path, payload)
         for attempt in (1, 2):
             try:
                 resp = requests.post(f"{self.base_url}{path}", json=payload,
@@ -395,6 +524,37 @@ class Boostlingo:
                 body = resp.text
             return resp.status_code, body
         raise BoostlingoError("Boostlingo kept refusing the sign-in token.")
+
+    def _dry_write(self, path: str, payload: dict) -> tuple[int, object]:
+        """A write in a dry run: nothing is sent and nobody is signed in. The write is kept in dry_writes, and
+        in the dry_log file when there is one, and answered as Boostlingo answers a success. A new appointment
+        gets an id below zero and a number starting with DRY, which no real appointment has, so nothing done
+        with it afterwards can land on a real one (_request refuses to ask Boostlingo about such an id)."""
+        with self._dry_lock:
+            self._dry_count += 1
+            n = self._dry_count
+            entry = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "n": n, "path": path, "payload": payload}
+            self.dry_writes.append(entry)
+            if self.dry_log:
+                try:
+                    self.dry_log.parent.mkdir(parents=True, exist_ok=True)
+                    with self.dry_log.open("a", encoding="utf-8") as f:
+                        f.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
+                except OSError:
+                    pass   # the file is a convenience; dry_writes has the write either way
+        print(f"dry run: POST {path} not sent (write {n} of this run)", flush=True)
+        if path == self.SAVE_PATH and not (payload or {}).get("id"):   # a create: the edit of an existing one carries its id
+            return 200, {"id": -n, "accountUniqueId": f"DRY-{n}", "dryRun": True}
+        return 200, {"dryRun": True}
+
+    @staticmethod
+    def _dry_id(*sources) -> bool:
+        """Whether a request names an appointment that only a dry run made (an appointmentId below zero)."""
+        for source in sources:
+            value = source.get("appointmentId") if isinstance(source, dict) else None
+            if isinstance(value, int) and not isinstance(value, bool) and value < 0:
+                return True
+        return False
 
     def timezones(self) -> list[dict]:
         """The IANA time zones Boostlingo offers (ianaTimezone, windowsTimezoneDisplayName), cached."""

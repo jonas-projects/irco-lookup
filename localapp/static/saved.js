@@ -27,7 +27,7 @@
       if (data.ok) {
         const n = data.sent || 0;
         form.replaceWith(Object.assign(document.createElement("span"), { textContent: n + " interpreter" + (n === 1 ? "" : "s"), title: (data.names || []).join(", ") }));
-        noteIn(cell, "muted", "sent just now" + (data.banned ? ", " + data.banned + " banned skipped" : "") + (data.broadcast_only ? ", broadcast-only rule" : ""));
+        noteIn(cell, "muted", data.said || ("sent just now" + (data.banned ? ", " + data.banned + " banned skipped" : "") + (data.broadcast_only ? ", broadcast-only rule" : "")));
         return;
       }
       if (data.already) {
@@ -38,7 +38,7 @@
       }
       button.disabled = false;
       button.textContent = "Broadcast";
-      noteIn(cell, "error", data.error || "Couldn't broadcast.");
+      noteIn(cell, "error", data.said || data.error || "Couldn't broadcast.");
     });
   });
 

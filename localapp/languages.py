@@ -44,12 +44,29 @@ def norm(name: str) -> str:
     return re.sub(r"\s+", " ", (name or "").strip().lower())
 
 
+# Words that, beside "spanish", mean Latin American Spanish ("Latin American Spanish", "Spanish (Latin America)",
+# "Spanish Latino", "LatAm Spanish").
+LATIN_AMERICAN = {"latin", "latino", "latina", "latinx", "latam", "american", "america", "latinoamericano"}
+
+
+def booked_as(name: str) -> str:
+    """The name, lowercase, that IRCO books a language under. Latin American Spanish, however it is written, is
+    booked as Spanish: Boostlingo's "Latin American Spanish" and "Spanish Latin American" entries have no
+    interpreters, and IRCO's Spanish interpreters are all registered under Spanish. Anything else: the name."""
+    n = norm(name)
+    words = set(re.split(r"[\s,/()-]+", n))
+    if "spanish" in words and words & LATIN_AMERICAN and "sign" not in words:
+        return "spanish"
+    return n
+
+
 def preferred_id(name: str) -> int | None:
     """The Boostlingo language id to book for a name, or None when the list has no opinion. A name written
     another way round ("Chinese Mandarin", "Cantonese Chinese") is tried word by word: one entry for all the
-    words, or the entry whose own name carries all of them (Chinese (Cantonese) for "chinese cantonese")."""
+    words, or the entry whose own name carries all of them (Chinese (Cantonese) for "chinese cantonese").
+    Latin American Spanish is Spanish (see booked_as)."""
     pref = load().get("preferred", {})
-    n = norm(name)
+    n = booked_as(name)
     if n in pref:
         return pref[n]
     words = [w for w in re.split(r"[\s,/()-]+", n) if len(w) > 2]

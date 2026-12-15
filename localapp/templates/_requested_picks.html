@@ -1,0 +1,18 @@
+{#- Who in Boostlingo each name in the Requested interpreter box means (pages/new.py, /new/interpreters.json).
+    matches: interpreter_names.match, each with "chosen"; language: the booking's language, for "speaks it". -#}
+{% from "_ui.html" import pill %}
+{% for m in matches %}
+<div class="pick-row">
+  <span class="pick-asked">{{ m.asked }}</span>
+  {% if m.options %}
+  <select class="pick-select" aria-label="The Boostlingo interpreter meant by {{ m.asked }}">
+    {% if not m.chosen %}<option value="" selected>Choose who this is</option>{% endif %}
+    {% for o in m.options %}<option value="{{ o.id }}" {{ 'selected' if o.id == m.chosen }}>{{ o.name }}{% if o.speaks and language %} · {{ language }}{% endif %}</option>{% endfor %}
+    {% if m.chosen %}<option value="">None of these</option>{% endif %}
+  </select>
+  {{ pill("Picked", "ok") if m.chosen else pill("Choose one", "warn") }}
+  {% else %}
+  {{ pill("Not in Boostlingo", "bad") }} <span class="small muted">No active interpreter has a name close to this. Check the spelling.</span>
+  {% endif %}
+</div>
+{% endfor %}
