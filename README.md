@@ -7,6 +7,7 @@ Python scripts and tools for automating work at IRCO.
 - `scripts/` – standalone automation scripts, one file per task
   - `boostlingo_test.py` – read-only test of IRCO's Boostlingo scheduling system at
     https://irco.interpretmanager.com: signs in, then reads profile, dictionaries and appointments
+  - `fill_model.py` – reads past bookings (reads only) and fits the Day view's risk-of-going-unfilled model
 - `localapp/` – **IRCO lookup**: Boostlingo appointment lookup and a New appointment form that runs on
   this computer (see below). `app.py` builds the app, `pages/` has one module per page, `appointments/` what
   the app does with appointments apart from any page, `settings.py` every setting and file location,
@@ -85,10 +86,21 @@ Boostlingo, shown, and not saved.
 - **Searches** use `POST /api/web/appointment/appointments {"search": …}` without `tabularMode`: about
   10x faster and not capped at 200 results.
 - **Day view** (`/day?date=YYYY-MM-DD`, "Day view" in the header): every booking on one day (Pacific
-  time), grouped by hour, with subject line, time and length, language, type, account, place,
-  assigned interpreters and status, colour-coded (orange = needs attention: draft, new, broadcasted or
-  confirm interpreters; green = scheduled, in progress or completed). Counts double as filters; also
-  filter by language, type, account or text. Canceled and archived are hidden unless chosen. Uses
+  time), one line each: the hour (on the first line of each hour), start, language and type, subject and
+  account, the interpreters, and at the end the one thing to know (a possible duplicate, the risk of going
+  unfilled, a warning or note, or else the state). An orange edge marks a booking that needs attention; on
+  today a red "Now" line sits between what has started and what has not. Chips above the list (with their
+  counts) choose what is shown; language, type, account and a search narrow it. They act at once, without
+  reloading, and the address keeps them, with the booking picked (`&b=<number>`). Picking a line opens it in
+  a panel beside the list (over it on a narrow window): times, state, the risk and why, the checks and flags,
+  subject, type, account, requester, place, interpreters with their status, and its history (created by
+  whom, each broadcast and how many were invited, declines, accepts, confirmations, an interpreter coming
+  off it, a cancellation), read when the panel opens from `GET /api/web/appointment/history/{id}` through
+  `/day/history/<id>.json`. Keys: ↑ ↓ or j k move, Enter opens the details page, / searches, Esc closes the
+  panel, ← → go to the day before or after. Without scripts the chips are links and the filters a form. It opens on Needs attention: every active booking with no interpreter set yet
+  (draft, new, broadcasted, confirm interpreters), and every active booking with a duplicate or team tag or a
+  check's warning or note below, whatever its state (this was a separate "Flagged" filter; `?show=flagged`
+  still works). "Active" adds the rest, and canceled and archived are hidden unless chosen. Uses
   `POST /api/web/appointment/appointments {start, end}` without `tabularMode` (much faster, and only
   assigned interpreters); Boostlingo matches whole dates, so results are filtered to the chosen day.
   **Duplicate bookings**: two active bookings on the same account that name the same person (the
@@ -96,7 +108,7 @@ Boostlingo, shown, and not saved.
   duplicate"; an overlapping ASL/CDI pair, or titles that cite each other's number, is a neutral
   "Team booking"; the same person later that day is a muted note. Group names ("Multiple students")
   are ignored, since on the clinic accounts same-language, same-clinic, overlapping bookings for
-  different patients are normal. The "Flagged" count filters to tagged bookings, and each tag links to
+  different patients are normal. Tagged bookings are under Needs attention, and each tag links to
   the other booking. **Time and mode checks** (`localapp/checks.py`, shared with the New appointment
   page) tag each active booking: under 1 hour, over 5 hours (except whole-day accounts), a start before
   7 AM or at/after 8 PM, a long Simultaneous booked once, a time in the subject that isn't the booking's,
@@ -107,7 +119,17 @@ Boostlingo, shown, and not saved.
   link at all). **Broadcast checks**: a New or Draft booking that starts within 3 days (warning) or was
   created over 2 days ago (note) is tagged "Not broadcast yet" with its age; a subject that requests an
   interpreter by name ("requesting Tommy Nguyen or Phuc Dam") is checked against who is assigned, and
-  while still broadcasted reminds you to check it went to them first. The New appointment page warns when
+  while still broadcasted reminds you to check it went to them first. **A first broadcast that stalled**
+  (`localapp/appointments/first_wave.py`, today and later days): a booking still Broadcasted with nobody on it, that
+  has waited longer than the "requested first" wait for how far ahead it starts (`BOOSTLINGO_REQUESTED_FIRST_STEPS`:
+  1 hour the same day … 24 hours a week ahead), with no broadcast waiting for it on the Broadcasts page, is read
+  (`GET appointment/appointment` and the eligible roster, `GET appointment/interpreters`, four bookings at a time). If
+  fewer than half the eligible interpreters have been invited (who is left is worked out as "send to the rest" does:
+  banned ones and, for a gender requirement, the other gender left out), it gets a warning and its line ends "Not sent to all": "Only
+  female interpreters were invited (12), 2 days ago, and nobody has accepted. 31 other eligible interpreters haven't
+  been invited." It names the preferred gender when the booking has one, the requested interpreter when the subject
+  names one, or else how many were invited. It catches a requested-only broadcast whose interpreter never answered,
+  a preferred-gender first wave nobody took, and a narrow broadcast made by hand in Boostlingo. The New appointment page warns when
   the subject names an interpreter but the Requested interpreter box is empty and Broadcast is on.
   **Address and subject checks**: an onsite address with no street number (picked by place name), a
   request that mentions "apt 405" or "#30" while the address's second line is empty, "bonus" twice in
@@ -119,6 +141,32 @@ Boostlingo, shown, and not saved.
   policy (48 for ASL and CDI) says how long before the start it was canceled and who was assigned, as a
   reminder to close it with fees and send the cancel-with-pay email; canceled after the start is a warning.
   Edits can't be checked this way: the appointment list carries no edit time.
+  **Risk of going unfilled** (today and later days, once a model has been fitted): each booking that has
+  been broadcast, has no interpreter and hasn't started ends its line with "High / Medium / Low risk · N%"
+  (high from 70%, medium from 40%); its panel says "… risk of going unfilled" with the reasons that raise it
+  most, and the summary under the date says how many are high. The chance comes from `localapp/fillrisk.py`, a logistic regression fitted on
+  past bookings by `scripts/fill_model.py` and kept in the repository as `localapp/fill-model.json`, so every copy of
+  the app (the shared copy included) shows the same estimates. That file holds the weights and how often each
+  language went unfilled, by Boostlingo's language id; no names, appointment numbers or people's account ids. Its inputs are what the
+  booking's history says as of now: time left before the start, time since the first invite, interpreters
+  invited, declines, broadcast waves, interpreters who dropped out, edits; and the booking itself:
+  language, account, type, day and hour, length, how far ahead it was made, whether it is a copy. Each
+  language and account comes in as how often its past bookings went unfilled. To score, the page reads each such booking's
+  `GET /api/web/appointment/history/{id}` (and the full record when the model uses its gender preference,
+  city and the like), six at a time; nothing is stored. With no model file, nothing is read and no risk
+  is shown.
+  To fit or refresh the model, run these from the project folder. They only read, about 3,000 reads per month of
+  bookings, three at a time. When Boostlingo answers "too many requests" (it does for full records at six at a time,
+  on the same login the app uses), pull waits, and if that goes on it stops; running it again carries on:
+  `.venv\Scripts\python.exe scripts\fill_model.py pull 2026-08-15 2026-12-14`
+  then `.venv\Scripts\python.exe scripts\fill_model.py fit`. pull keeps what it read, names left out, in `fill-data\`
+  in the data folder (it stays on this computer) and only adds what it lacks the next time. fit says how the model
+  did on the latest three weeks before writing `localapp/fill-model.json`; commit and push it, and build the shared
+  copy, to give everyone the new one. How Boostlingo records an unfilled booking, and what the model counts as one: the
+  cancel reason "Declined, Unable to Cover" or the label "Unfilled" (state Archived), or archived by the
+  system after its time with nobody on it. That includes bookings whose interpreter dropped out and was
+  never replaced. A client's cancellation ("Not necessary now", "Same Day Cancellation") counts as covered
+  if an interpreter was on it at the time, and is otherwise left out.
 - **Automated or manual**: each appointment page says who created it and when, from
   `GET /api/web/appointment/history/{id}` (the first "Created" or "Created as clone" event). A creator
   name containing "Arvin" or "Automation" (any case) is flagged **Automated booking**; anyone else is
@@ -145,6 +193,10 @@ Boostlingo, shown, and not saved.
   Boostlingo's restriction, count/until, interval, weekday, day-of-month and week-of-month settings;
   "Override pay" reveals rate, time unit, rounding, direction and minimum; a Special priority reveals
   its text box; only the appointment types Boostlingo offers (New/Initial, Follow-Up) are listed.
+  The account's own questions go into the payload's `fieldData`; a one-answer (dropdown) question such
+  as "Will this meeting be recorded?" is sent as one option id, which starts at "No this meeting is not
+  recorded". (Boostlingo drops a list of ids for such a question without an error, so bookings saved
+  before 2026-12-15 showed it unanswered unless they were edited afterwards.)
   **Several dates and more bookings** make many appointments at once, something Boostlingo's own
   form can't do. The Dates box takes one or more dates (shown as chips; the date picker adds one,
   **+1 week** adds the week after the latest), one appointment per date. Each **More bookings** row
@@ -365,6 +417,9 @@ Boostlingo, shown, and not saved.
 ### Watches
 
 **Watches** in the header lists appointments being followed until something happens to them, so nobody has to keep
+  - `fill-data\`: the past bookings `scripts/fill_model.py` fitted the unfilled-risk model on (the model itself is in
+    the repository). They hold event times, cancel reasons, labels, languages, accounts and cities, but no names,
+    contacts or notes, and stay on this computer.
 looking: an **interpreter confirms** it (it is Scheduled, with a Confirmed interpreter), it is **still unfilled** a
 given number of hours before the start (24 by default), it is **canceled**, or **its status changes** from the one
 it had when the watch was added (any change: broadcast, confirmed, canceled). Any watch can also carry a **reminder**,

@@ -285,6 +285,93 @@ input:disabled, select:disabled, textarea:disabled {
 .tight { margin: 0 0 6px; }
 .offscreen { position: fixed; left: -9999px; top: 0; opacity: 0; }   /* for core.js's copy fallback */
 
+/* Chips: a filter choice as a rounded link; the one chosen is dark (aria-current). Macro: chip in _ui.html */
+.chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 11px;
+  border: 1px solid var(--control-line); border-radius: 999px; background: var(--white); color: var(--ink);
+  font: 600 13px/1 var(--font-body); text-decoration: none; white-space: nowrap;
+}
+.chip b { font-variant-numeric: tabular-nums; }
+.chip:hover { background: var(--grey-2); color: var(--ink); }
+.chip[aria-current="true"], .chip[aria-current="true"]:hover { background: var(--ink); border-color: var(--ink); color: var(--white); }
+
+/* Text that carries a state's ink: something to do (no interpreter yet), something likely to go wrong */
+.t-needs { color: var(--new-ink); font-weight: 600; }
+.t-bad { color: var(--bad-ink); }
+kbd { display: inline-block; min-width: 18px; padding: 0 4px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 4px; background: var(--white); font: 600 11px/16px var(--font-body); text-align: center; color: var(--ink); }
+
+/* Lines: a list with one line per item, the hour in a rail at the left, the one thing to know at the right.
+   A line can be picked (it then shows in a side panel). Day view. */
+.lines { margin: 0; padding: 0; list-style: none; }
+.line {
+  display: grid; grid-template-columns: 50px 64px 124px minmax(0, 1fr) 132px 140px; gap: 0 10px; align-items: center;
+  min-height: 36px; padding: 0 12px 0 0; border-top: 1px solid var(--line); border-left: 3px solid transparent;
+  font-size: 13px; line-height: 1.3; cursor: pointer;
+}
+.line:first-child, .now-line + .line { border-top: 0; }
+.line > span, .line > a { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.line:hover { background: var(--grey-1); }
+.line.is-needs { border-left-color: var(--warn-edge); }
+.line.is-picked { background: var(--band); box-shadow: inset 0 0 0 2px var(--blue-deep); }
+.line:target { background: var(--band); }
+.line.is-past .line-time, .line.is-past .line-what, .line.is-past .line-lang strong { color: var(--muted); }
+.line.g-canceled .line-what, .line.g-archived .line-what { color: var(--muted); text-decoration: line-through; }
+.line-hour { padding-left: 9px; font: 700 13px/1 var(--font-head); color: var(--heading); }
+.line-time { color: var(--ink); font-variant-numeric: tabular-nums; }
+.line-what { color: var(--ink); text-decoration: none; }
+.line-what:hover { text-decoration: underline; }
+.line-mark { display: flex; justify-content: flex-end; }
+.line-mark .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.line-empty { padding: 16px; }
+.now-line { position: relative; height: 0; border-top: 2px solid var(--bad-edge); }
+.now-line span { position: absolute; top: -10px; right: 12px; padding: 0 6px; border-radius: 4px; background: var(--bad-edge); color: var(--white); font: 700 11px/18px var(--font-body); }
+@media (max-width: 1100px) {
+  .line { grid-template-columns: 48px 62px 116px minmax(0, 1fr) 128px; }
+  .line-who { display: none; }
+}
+@media (max-width: 760px) {
+  .line { grid-template-columns: 58px minmax(0, 1fr) auto; grid-template-areas: "time lang mark" "time what what"; padding: 6px 10px 6px 0; }
+  .line-hour { display: none; }
+  .line-time { grid-area: time; padding-left: 9px; }
+  .line-lang { grid-area: lang; }
+  .line-what { grid-area: what; }
+  .line-mark { grid-area: mark; }
+}
+
+/* Side panel: the item picked in a list, beside it; over the list on a narrow window */
+.side-panel {
+  position: sticky; top: calc(var(--header-h) + 12px); max-height: calc(100vh - var(--header-h) - 24px); overflow: auto;
+  padding: 14px 16px; font-size: 14px;
+}
+.side-panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.side-panel-head p { margin: 0; }
+.side-panel-head h2 { margin: 2px 0; }
+.side-panel-pills { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 6px; }
+.side-panel-flags { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 8px 0; padding: 0; list-style: none; }
+.side-panel-flags .pill { white-space: normal; }
+.side-panel-facts { grid-template-columns: 92px minmax(0, 1fr); margin: 10px 0 0; font-size: 13px; }
+.side-panel-sub { margin: 14px 0 4px; font-size: 13px; }
+.side-panel-actions { margin-top: 14px; }
+.side-panel-empty { margin: 0; }
+.history-list { margin: 0; padding-left: 18px; font-size: 13px; }
+.history-list li { margin: 2px 0; }
+
+/* Day view's frame: the filters above, the list and the panel side by side */
+.day-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 0 0 10px; }
+.day-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 100%; }
+.day-filters select { width: auto; max-width: 200px; min-height: 30px; padding-top: 3px; padding-bottom: 3px; font-size: 13px; }
+.day-filters input[type=search] { flex: 1 1 220px; width: auto; min-height: 30px; padding-top: 3px; padding-bottom: 3px; font-size: 13px; }
+.day-count { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; font-size: 13px; color: var(--muted); }
+.day-summary strong { font-weight: 700; }
+.day-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
+.day-list { overflow: hidden; }
+@media (max-width: 1100px) {
+  .day-layout { grid-template-columns: 1fr; }
+  .side-panel { position: fixed; top: auto; right: 12px; bottom: 12px; z-index: 30; width: min(400px, calc(100vw - 24px)); max-height: 70vh; box-shadow: var(--shadow); }
+  .side-panel:not(.is-open) { display: none; }
+}
+
 /* --------------------------------------------------------- 5. Page-specific
    The rules below belong to single pages and predate the components above. Their colours come from the tokens
    (some through the older names at the end of the token block). Each page's rules shrink as the page is rebuilt
@@ -363,66 +450,15 @@ tr:last-child td { border-bottom: 0; }
 .title-line { color: var(--ink); font-weight: 600; }
 .subject-line { font-weight: 600; color: var(--navy); }
 
-/* Day view */
+/* Day view: the day picker in the page head, and the flag pills of the panel (also on Intake) */
 .day-nav { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .day-pick { display: flex; gap: 6px; margin-left: 8px; }
-.stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin: 0 0 14px; }
-.stat { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface); text-decoration: none; color: var(--ink); border-left-width: 5px; }
-.stat:hover { border-color: var(--line-strong); }
-.stat.on { box-shadow: var(--focus); }
-.stat-n { font: 700 26px/1.1 var(--font-head); color: var(--navy); }
-.stat-label { font-size: 13px; color: var(--muted); font-weight: 600; }
-.stat-needs, .g-needs { border-left-color: var(--warn-edge); }
-.stat-covered, .g-covered { border-left-color: var(--ok-edge); }
-.stat-canceled, .g-canceled { border-left-color: var(--line-strong); }
-.stat-archived, .g-archived { border-left-color: var(--control-line); }
-.stat-all { border-left-color: var(--blue-deep); }
-.stat-flagged { border-left-color: var(--bad-edge); }
-.filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
-.filters input[type=search] { flex: 1 1 260px; width: auto; }
-.filters select { max-width: 220px; }
-.agenda { display: grid; gap: 4px; }
-.hour { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
-.hour-label { font: 700 15px/1.2 var(--font-head); color: var(--muted); margin: 14px 0 0; position: sticky; top: calc(var(--header-h) + 12px); align-self: start; }
-.bookings { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.booking { display: grid; grid-template-columns: 104px minmax(0, 1fr) auto; gap: 14px; align-items: start; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-left: 5px solid var(--line-strong); border-radius: var(--radius); }
-.booking.g-needs { border-left-color: var(--warn-edge); }
-.booking.g-covered { border-left-color: var(--ok-edge); }
-.booking.g-canceled { border-left-color: var(--line-strong); }
-.booking.g-archived { border-left-color: var(--control-line); }
-.booking.g-canceled, .booking.g-archived { background: var(--grey-1); }
-.booking.g-canceled .b-time strong, .booking.g-archived .b-time strong { color: var(--muted); }
-.booking.g-canceled .b-subject { text-decoration: line-through; }
-.b-time { display: flex; flex-direction: column; font-size: 14px; line-height: 1.35; }
-.b-time strong { font-size: 16px; color: var(--navy); }
-.b-main p { margin: 0; }
-.b-subject { font-weight: 600; overflow-wrap: anywhere; }
-.b-meta { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
-.b-people { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px !important; }
-.person-pill { background: var(--tile-2); color: var(--tile-ink-2); }
-.b-flags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px !important; }
-.b-flags .pill { text-decoration: none; white-space: normal; }
-.b-flags .pill:hover { text-decoration: underline; }
+@media (max-width: 860px) { .day-pick { margin-left: 0; } }
 .pill.flag-dup { background: var(--error-bg); color: var(--error-ink); }
 .pill.flag-team { background: var(--surface); color: var(--navy); border: 1px solid var(--line-strong); }
 .pill.flag-also { background: var(--sunken); color: var(--muted); font-weight: 500; }
 .pill.flag-warn { background: var(--tile-1); color: var(--tile-ink-1); }
 .pill.flag-note { background: var(--sunken); color: var(--ink); font-weight: 500; }
-.booking.has-dup { box-shadow: inset 0 0 0 2px var(--bad-edge); }
-.booking:target { box-shadow: var(--focus); }
-.dup-count { color: var(--error-ink); }
-.warn-count { color: var(--tile-ink-1); }
-.b-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
-.b-side .links { display: flex; gap: 6px; }
-@media (max-width: 860px) {
-  .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .booking { grid-template-columns: 1fr; gap: 6px; }
-  .b-time { flex-direction: row; gap: 8px; align-items: baseline; }
-  .b-side { flex-direction: row; align-items: center; justify-content: space-between; }
-  .hour { grid-template-columns: 1fr; gap: 4px; }
-  .hour-label { position: static; margin: 4px 0 0; }
-  .day-pick { margin-left: 0; }
-}
 .group { border-top: 1px solid var(--line); padding: 8px 0; }
 .group:first-of-type { border-top: 0; padding-top: 0; }
 .group summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 0; min-height: 36px; }

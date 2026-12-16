@@ -85,6 +85,8 @@ def home(app_module, tmp_path, monkeypatch):
         for attr, value in list(vars(module).items()):
             if isinstance(value, Path) and (value == SESSION_HOME or SESSION_HOME in value.parents):
                 monkeypatch.setattr(module, attr, tmp_path / value.relative_to(SESSION_HOME))
+    import settings   # the risk model is kept in the repository: a test gets none unless it writes one here
+    monkeypatch.setattr(settings, "FILL_MODEL_FILE", tmp_path / "fill-model.json")
     return tmp_path
 
 

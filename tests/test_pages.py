@@ -2,6 +2,7 @@
 GET changes nothing and starts nothing, and nothing is written to Boostlingo by looking.
 """
 
+import re
 import threading
 from datetime import datetime
 
@@ -41,8 +42,44 @@ def test_the_day_view_lists_the_days_bookings(web, boostlingo):
                       fakes.list_row(800002, 1000000000002, "2030-01-07T17:30:00Z", "2030-01-07T18:30:00Z", state=5,
                                      interpreters=[{"id": 1, "roleId": 4, "adminRole": None, "name": "Alex Example", "automaticallyAssigned": False,
                                                     "automaticallyScheduled": False, "status": 3, "isTrainer": False}])]
-    page = web.get("/day?date=2030-01-07").get_data(as_text=True)
+    page = web.get("/day?date=2030-01-07&show=active").get_data(as_text=True)
     assert "1000000000001" in page and "1000000000002" in page and fakes.ACCOUNT_NAME in page
+
+
+def day_lines(page: str) -> dict[str, bool]:
+    """The Day view's lines: booking number -> shown (True) or hidden by the filter (False). Every booking of the day
+    is on the page; the filter hides the others, so the page's script can show them again without a reload."""
+    return {m.group(1): " hidden" not in m.group(2) for m in re.finditer(r'<li class="line[^"]*" id="b-(\d+)"(.*?)>', page, re.S)}
+
+
+def test_the_day_view_shows_what_needs_attention_unless_asked_for_more(web, boostlingo):
+    """By default: no interpreter yet, or covered but flagged (here a 5 AM start). Not: covered and fine, or canceled."""
+    boostlingo.day = [fakes.list_row(800001, 1000000000001, "2030-01-07T17:00:00Z", "2030-01-07T18:00:00Z"),
+                      fakes.list_row(800002, 1000000000002, "2030-01-07T17:30:00Z", "2030-01-07T18:30:00Z", state=5),
+                      fakes.list_row(800003, 1000000000003, "2030-01-07T13:00:00Z", "2030-01-07T14:00:00Z", state=5),
+                      fakes.list_row(800004, 1000000000004, "2030-01-07T13:00:00Z", "2030-01-07T14:00:00Z", state=8)]
+    for path in ("/day?date=2030-01-07", "/day?date=2030-01-07&show=flagged"):   # the former Flagged filter is the same
+        lines = day_lines(web.get(path).get_data(as_text=True))
+        assert lines == {"1000000000001": True, "1000000000002": False, "1000000000003": True, "1000000000004": False}
+    lines = day_lines(web.get("/day?date=2030-01-07&show=active").get_data(as_text=True))
+    assert [n for n, shown in lines.items() if shown] == ["1000000000003", "1000000000001", "1000000000002"]   # by start time
+
+
+def test_a_day_view_line_opens_its_panel_and_its_history_is_read_on_demand(web, boostlingo):
+    boostlingo.day = [fakes.list_row(800001, 1000000000001, "2030-01-07T17:00:00Z", "2030-01-07T18:00:00Z", state=3)]
+    page = web.get("/day?date=2030-01-07").get_data(as_text=True)
+    assert '<template id="d-1000000000001">' in page and 'data-history="/day/history/800001.json"' in page
+    assert not [p for p in boostlingo.paths_asked() if "/history/" in p]   # nothing read until the panel opens
+    boostlingo.answer("GET", "/api/web/appointment/history/800001", {"history": [
+        {"eventId": 1, "dateOccured": "2029-12-20T16:00:00Z", "userFullName": "Scheduler One"},
+        {"eventId": 11, "dateOccured": "2029-12-20T16:00:01Z"}, {"eventId": 11, "dateOccured": "2029-12-20T16:00:02Z"},
+        {"eventId": 17, "dateOccured": "2029-12-21T17:00:00Z"}]})
+    answer = web.get("/day/history/800001.json", headers={"Sec-Fetch-Site": "same-origin"}).get_json()
+    assert answer["ok"] is True
+    html = answer["html"]["history"]
+    assert "Created by Scheduler One" in html and "Invited 2 interpreters" in html and "Declined by one interpreter" in html
+    assert "Fri, Dec 21, 2029, 9:00 AM" in html   # Pacific, with the year as it is not this one
+    assert boostlingo.writes == []
 
 
 def test_a_number_nobody_has_says_so(web, boostlingo):

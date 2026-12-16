@@ -1,0 +1,8 @@
+{#- What happened to one booking, for the Day view's panel (pages/day.py, booking_history). lines: history_summary(). -#}
+{% if lines %}
+<ol class="history-list">
+  {% for line in lines %}<li><span class="muted">{{ line.when }}</span> {{ line.text }}</li>{% endfor %}
+</ol>
+{% else %}
+<p class="muted small">Boostlingo has no history for it.</p>
+{% endif %}

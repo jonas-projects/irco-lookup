@@ -156,6 +156,8 @@ COMMON_TIMEZONES = ["America/Los_Angeles", "America/Denver", "America/Phoenix", 
 AUTOMATION = [("", "Use System Settings"), ("off", "Off"), ("on", "On")]
 CUSTOM_FORMAT = 3     # fieldFormatTypeId of an account's own questions (saved as fieldData)
 TEXTAREA_TYPE = 2     # fieldTypeId
+DROPDOWN_TYPE = 5     # fieldTypeId of a one-answer list: Boostlingo keeps its answer as one option id, and a list
+                      # sent for it is dropped without an error (the question then shows as unanswered)
 # Built-in form fields that are shown inside "Options & Notes", in the account form's order
 OPTIONS_SECTION = {"description", "notes for pm", "number of interpreters"}
 # Consumer detail inputs (form name -> ConsumerModel key), as Boostlingo's consumer block lists them
@@ -952,7 +954,8 @@ def build(client: Boostlingo, places: Places, args) -> dict:
                 options_fields.append({"kind": "choices", "name": name, "label": label, "required": bool(f.get("required")),
                                        "options": opts, "value": picked, "description": _str(f.get("description"))})
                 if picked:
-                    field_data.append({"fieldId": f["fieldId"], "value": picked})
+                    one = f.get("fieldTypeId") == DROPDOWN_TYPE
+                    field_data.append({"fieldId": f["fieldId"], "value": picked[0] if one else picked})
                 elif f.get("required"):
                     missing.append(label)
             else:

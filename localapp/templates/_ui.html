@@ -1,6 +1,6 @@
 {#- Building blocks every page shares. A page imports what it needs:
 
-       {% from "_ui.html" import page_header, pill, state_pill, notice, fold, empty %}
+       {% from "_ui.html" import page_header, pill, state_pill, notice, fold, chip, empty %}
 
    Their styles are the components part of static/site.css. A block that is missing is added here and there,
    never styled inside one page. -#}
@@ -57,6 +57,13 @@
   <summary>{{ summary }}</summary>
   <div class="fold-body">{{ caller() }}</div>
 </details>
+{%- endmacro %}
+
+{#- A filter choice as a rounded link: the one chosen is dark and carries aria-current. With a count, it is shown
+    after the words. A page's script may act on a click without a reload; the link still works without it.
+       {{ chip("Needs attention", url_for(...), current=true, count=25, data={"show": "needs"}) }} -#}
+{% macro chip(text, href, current=false, count=none, data={}) -%}
+<a class="chip" href="{{ href }}"{% if current %} aria-current="true"{% endif %}{% for k, v in data.items() %} data-{{ k }}="{{ v }}"{% endfor %}>{{ text }}{% if count is not none %} <b>{{ count }}</b>{% endif %}</a>
 {%- endmacro %}
 
 {#- What a list says when it has nothing in it. -#}

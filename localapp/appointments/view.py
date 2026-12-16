@@ -1,10 +1,12 @@
 """An appointment as Boostlingo sends it, turned into what a page shows: the full record (describe), a list row (summarize), who created it."""
 
 import re
+from datetime import datetime, timezone
 
-from core.ids import ARCHIVED, CANCELED, COVERED, CREATED_AS_CLONE, CREATED_EVENTS, NEEDS_ATTENTION
-from core.text import address_tokens, text
-from core.timefmt import clock, fmt_duration, fmt_time, parse_utc, zone
+from core.ids import (ACCEPTED, ACCEPTED_ON_BEHALF, ARCHIVED, CANCELED, CANCELED_EVENT, COVERED, CREATED_AS_CLONE, CREATED_EVENTS,
+                      DECLINED, DROPPED_EVENTS, INVITED, NEEDS_ATTENTION, SCHEDULED_WITH, SCHEDULED_WITH_ALSO)
+from core.text import address_tokens, plural, text
+from core.timefmt import clock, day_label, fmt_duration, fmt_time, parse_utc, zone
 from settings import appointment_url
 
 
@@ -149,6 +151,51 @@ def creation(history: list[dict], tz) -> dict:
     return {"kind": "automated" if automated else "manual",
             "label": "Automated booking" if automated else "Manual booking",
             "by": by or "(no name recorded)", "when": when, "clone": entry.get("eventId") == CREATED_AS_CLONE}
+
+
+EPOCH = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def history_summary(history: list[dict], tz) -> list[dict]:
+    """What happened to an appointment, in a few lines for the Day view's panel, oldest first:
+    [{"when": "Mon, Jan 5, 9:02 AM", "text": "Invited 12 interpreters"}]. Interpreters' names stay out; who created
+    it and a cancel reason are kept, as the Details page shows them."""
+    events = sorted(((h, parse_utc(h.get("dateOccured"))) for h in history or [] if isinstance(h, dict)), key=lambda e: e[1] or EPOCH)
+    events = [(h, at) for h, at in events if at]
+    lines = []   # (when, text)
+    made = next(((h, at) for h, at in events if h.get("eventId") in CREATED_EVENTS), None)
+    if made:
+        by = text(made[0].get("userFullName"))
+        lines.append((made[1], ("Created as a copy" if made[0].get("eventId") == CREATED_AS_CLONE else "Created") + (f" by {by}" if by else "")))
+    wave = []   # invites seconds apart are one broadcast
+    for h, at in events:
+        if h.get("eventId") != INVITED:
+            continue
+        if wave and (at - wave[-1]).total_seconds() > 120:
+            lines.append((wave[0], f"Invited {plural(len(wave), 'interpreter')}"))
+            wave = []
+        wave.append(at)
+    if wave:
+        lines.append((wave[0], f"Invited {plural(len(wave), 'interpreter')}"))
+    declined = [at for h, at in events if h.get("eventId") == DECLINED]
+    if declined:
+        lines.append((declined[-1], "Declined by one interpreter" if len(declined) == 1 else f"Declined by {len(declined)} interpreters, the last"))
+    said = {ACCEPTED: "An interpreter accepted", SCHEDULED_WITH: "Scheduled with an interpreter",
+            ACCEPTED_ON_BEHALF: "Accepted for an interpreter, and confirmed", SCHEDULED_WITH_ALSO: "Confirmed"}
+    for h, at in events:
+        eid = h.get("eventId")
+        if eid in said:
+            lines.append((at, said[eid]))
+        elif eid in DROPPED_EVENTS:
+            lines.append((at, "An interpreter came off it"))
+        elif eid == CANCELED_EVENT:
+            reason = re.search(r" with (.*?)\.?$", text(h.get("comment")))
+            lines.append((at, "Canceled" + (f": {reason.group(1)}" if reason else "")))
+    out = []
+    for at, what in sorted(lines, key=lambda line: line[0]):
+        local = at.astimezone(tz)
+        out.append({"when": f"{day_label(local)}, {clock(local)}", "text": what})
+    return out
 
 
 def state_names(dicts: dict) -> dict:

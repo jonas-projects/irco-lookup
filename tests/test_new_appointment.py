@@ -224,12 +224,20 @@ def test_the_fixtures_form_has_the_recorded_options_the_cases_use(boostlingo):
 def test_a_request_that_says_recorded_yes_is_saved_as_recorded(web):
     result = paste_and_read(web, REQUESTS["telephonic_short"])
     answers = {f["fieldId"]: f["value"] for f in result["payloads"][0]["fieldData"]}
-    assert answers[3300] == [6442] and not [line for line in result["left"] if "recorded" in line]
+    assert answers[3300] == 6442 and not [line for line in result["left"] if "recorded" in line]
 
 
 def test_a_request_that_does_not_say_is_saved_as_not_recorded(web):
     result = paste_and_read(web, REQUESTS["onsite_single"])
-    assert {f["fieldId"]: f["value"] for f in result["payloads"][0]["fieldData"]}[3300] == [6444]
+    assert {f["fieldId"]: f["value"] for f in result["payloads"][0]["fieldData"]}[3300] == 6444
+
+
+def test_a_one_answer_question_is_sent_as_one_option_id(web):
+    """Boostlingo keeps a dropdown's answer as one option id and drops a list sent for it without an error: every
+    booking saved with [6444] showed "Will this meeting be recorded?" unanswered until it was edited."""
+    result = paste_and_read(web, REQUESTS["onsite_single"])
+    sent = {f["fieldId"]: f["value"] for f in result["payloads"][0]["fieldData"]}
+    assert isinstance(sent[3300], int)
 
 
 # --- the apartment, unit, suite or room ---------------------------------------------------------------

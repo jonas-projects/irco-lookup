@@ -350,6 +350,16 @@ def _rest_after(appointment_id: int, a: dict, first: str, label: str, invited: s
                                  due.strftime("%Y-%m-%dT%H:%M:%SZ"), kind="rest", first=first), "hours": hours, "morning": rest["morning"]}
 
 
+def still_to_invite(appointment: dict, roster: dict, invited: set | None = None) -> tuple[list[dict], list[dict], bool, int]:
+    """Who "everyone else eligible" is for an appointment: (chosen, banned, broadcast_only, other_gender). Everyone on its
+    eligible roster that is not on the appointment already nor in `invited`, banned ones left out, a broadcast-only rule
+    kept, and the other gender left out when one is required. Reads nothing but interpreters' genders, when it must."""
+    already = {i.get("id") for i in appointment.get("interpreters") or [] if isinstance(i, dict)} | (invited or set())
+    chosen, banned, broadcast_only = _everyone(roster.get("items") or [], already)
+    chosen, other_gender = _only_gender(chosen, appointment)
+    return chosen, banned, broadcast_only, other_gender
+
+
 def send_rest(appointment_id: int, appointment: dict | None = None, invited: set | None = None) -> dict:
     """The second step of "requested first": invite everyone eligible who has not been invited yet (banned ones left
     out, a broadcast-only rule kept). appointment: its record, when the caller has just read it; invited: ids to
@@ -360,9 +370,7 @@ def send_rest(appointment_id: int, appointment: dict | None = None, invited: set
     except BoostlingoError as exc:
         res = {"ok": False, "rest_of": True, "error": f"Couldn't read the appointment or its eligible interpreters: {exc}"}
         return {**res, "said": broadcast_words(res)}
-    already = {i.get("id") for i in a.get("interpreters") or [] if isinstance(i, dict)} | (invited or set())
-    chosen, banned, broadcast_only = _everyone(roster.get("items") or [], already)
-    chosen, other_gender = _only_gender(chosen, a)
+    chosen, banned, broadcast_only, other_gender = still_to_invite(a, roster, invited)
     res = {"sent": len(chosen), "banned": len(banned), "conflicts": sum(1 for i in chosen if i.get("unavailable")), "broadcast_only": broadcast_only,
            "names": sorted(text(i.get("requiredName")) for i in chosen), "rest_of": True,
            "other_gender": other_gender, "gender_only": GENDER_ONLY.get(a.get("genderPreferenceId"), "")}

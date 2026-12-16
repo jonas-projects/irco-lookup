@@ -32,6 +32,8 @@ WATCH_FILE = HOME / "watches.json"        # appointments watched for an event (a
 DRY_RUN_FILE = HOME / "dry-run.jsonl"     # in a dry run: what would have been sent to Boostlingo
 OHP_FOLDER = HOME / "ohp-check"           # OHP check jobs and their workbooks
 HEALTHTRIO_PROFILE = HOME / "healthtrio-chrome"   # the HealthTrio window's browser profile
+FILL_MODEL_FILE = Path(__file__).with_name("fill-model.json")   # the unfilled-risk model the Day view scores with: in the repository, written by scripts/fill_model.py fit
+FILL_DATA = HOME / "fill-data"              # what scripts/fill_model.py pulled to fit it: past bookings, no names
 
 # --- this copy -------------------------------------------------------------------------------------
 PORT = int(os.environ.get("IRCO_TOOLS_PORT", "8765"))
