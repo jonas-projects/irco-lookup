@@ -19,7 +19,7 @@
    "clientRequiredName": "Requester One",
    "consumer": {
     "birthDate": null,
-    "canContact": false,
+    "canContact": true,
     "companyAccountId": 4424,
     "consumerTypeId": 2,
     "email": null,
@@ -258,7 +258,7 @@
    "clientRequiredName": "Requester One",
    "consumer": {
     "birthDate": null,
-    "canContact": false,
+    "canContact": true,
     "companyAccountId": 4424,
     "consumerTypeId": 2,
     "email": null,
@@ -497,7 +497,7 @@
    "clientRequiredName": "Requester One",
    "consumer": {
     "birthDate": null,
-    "canContact": false,
+    "canContact": true,
     "companyAccountId": 4424,
     "consumerTypeId": 2,
     "email": null,
@@ -736,7 +736,7 @@
    "clientRequiredName": "Requester One",
    "consumer": {
     "birthDate": null,
-    "canContact": false,
+    "canContact": true,
     "companyAccountId": 4424,
     "consumerTypeId": 2,
     "email": null,
@@ -975,7 +975,7 @@
    "clientRequiredName": "Requester One",
    "consumer": {
     "birthDate": null,
-    "canContact": false,
+    "canContact": true,
     "companyAccountId": 4424,
     "consumerTypeId": 2,
     "email": null,
@@ -1214,7 +1214,7 @@
    "clientRequiredName": "Requester One",
    "consumer": {
     "birthDate": null,
-    "canContact": false,
+    "canContact": true,
     "companyAccountId": 4424,
     "consumerTypeId": 2,
     "email": null,
@@ -1453,7 +1453,7 @@
    "clientRequiredName": "Requester One",
    "consumer": {
     "birthDate": null,
-    "canContact": false,
+    "canContact": true,
     "companyAccountId": 4424,
     "consumerTypeId": 2,
     "email": null,
@@ -1692,7 +1692,7 @@
    "clientRequiredName": "Requester One",
    "consumer": {
     "birthDate": null,
-    "canContact": false,
+    "canContact": true,
     "companyAccountId": 4424,
     "consumerTypeId": 2,
     "email": null,

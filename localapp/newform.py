@@ -640,11 +640,12 @@ def build(client: Boostlingo, places: Places, args) -> dict:
                 if key in ("birthDate", "incidentDate") and value:
                     value = str(value)[:10]
                 consumer_fill[name] = _str(str(value)) if value not in (None, "") else ""
-            consumer_fill["c_can_contact"] = "1" if consumer.get("canContact") else ""
             if not any(consumer_details.values()):  # nothing typed yet: use the record's details
                 consumer_details = {k: consumer_fill.get(k, "") for k, _ in CONSUMER_INPUTS}
-        can_contact = bool(v.get("c_can_contact")) or (consumer is not None and not any(_str(v.get(k)) for k, _ in CONSUMER_INPUTS)
-                                                       and bool(consumer.get("canContact")))
+        # "Can Contact?" is on unless the scheduler unticked it (the page script then sends "0"): interpreters
+        # make the reminder call, and "do not contact" on the consumer confuses them. A chosen consumer's
+        # record does not untick it; most records say no only because this box used to start unticked.
+        can_contact = _str(v.get("c_can_contact")) != "0"
         phone, phone_ok = _phone(consumer_details["c_phone"])
         mobile, mobile_ok = _phone(consumer_details["c_mobile"])
         if not phone_ok:

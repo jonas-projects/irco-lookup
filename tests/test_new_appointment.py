@@ -610,6 +610,17 @@ def test_an_in_person_request_keeps_the_reminder_tag_only_with_a_client_phone(we
     assert subject == ("In person MECP home visit | Reminder Call Needed 1 day before meeting" if keeps_tag else "In person MECP home visit")
 
 
+def test_the_consumer_can_be_contacted_unless_the_box_is_unticked(web):
+    """Interpreters make the reminder call, so "Can Contact?" starts ticked; the page script sends "0" when unticked."""
+    read = paste_and_read(web, REQUESTS["onsite_single"])
+    query = dict(read["query"])
+    assert "c_can_contact" not in query, "the request said nothing about contact"
+    assert read["payloads"][0]["consumer"]["canContact"] is True
+    page = web.get("/new", query_string=query).get_data(as_text=True)
+    assert 'id="c_can_contact" value="1" checked' in page
+    unticked = json.loads(web.get("/new.json", query_string={**query, "c_can_contact": "0"}).get_json()["payload_json"])
+    assert (unticked[0] if isinstance(unticked, list) else unticked)["consumer"]["canContact"] is False
+
 def test_the_reminder_rule_leaves_other_appointments_alone():
     """Only an in-person subject loses the tag; "No Reminder Call Needed" is never touched."""
     assert intake.without_unreachable_reminder({"comm": "third", "subject": "Zoom for a meeting | Reminder Call Needed"}) \

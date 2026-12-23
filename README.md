@@ -189,7 +189,9 @@ Boostlingo, shown, and not saved.
   by the server and by the script alike: Onsite reveals the onsite type and offers saved locations
   (required); telephonic and video calls add an Invite List and per-call payment options and ask for
   an address or place instead; the Consumer block asks for the consumer type first, then shows the
-  details (a search fills them from an existing consumer); Daily/Weekly/Monthly recurrence shows
+  details (a search fills them from an existing consumer). "Can Contact?" starts ticked, since the
+  interpreter makes the reminder call; untick it when the request says the client must not be
+  contacted (picking an existing consumer does not untick it); Daily/Weekly/Monthly recurrence shows
   Boostlingo's restriction, count/until, interval, weekday, day-of-month and week-of-month settings;
   "Override pay" reveals rate, time unit, rounding, direction and minimum; a Special priority reveals
   its text box; only the appointment types Boostlingo offers (New/Initial, Follow-Up) are listed.
@@ -509,7 +511,7 @@ member IDs and names. Needs `openpyxl` (in requirements.txt).
    (department, cost code, address, phone, requester), the subject flags (Reminder Call Needed,
    Extended Duration, gender, Next Day Request, Requesting …), a description that names nobody (a "Provider:" line
    and a bare "Family Contact:" number for the reminder call; the patient's name, birth date and MRN go in the
-   form's Consumer only) and the sheet's checks: interpreter start
+   form's Consumer only, which also gets that number, with "Can Contact?" on) and the sheet's checks: interpreter start
    between 6:45 AM and 6:45 PM, a 7-digit MRN, the language is one IRCO covers, and the Medicaid ID's shape.
    A field the scan wasn't sure of shows in the row's details with its piece of the report image. Click
    "Looks right" to clear the flag, pick one of the scan's other readings, or fix it in its box. Clicking

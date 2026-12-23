@@ -19,7 +19,7 @@
    "clientRequiredName": "Requester One",
    "consumer": {
     "birthDate": null,
-    "canContact": false,
+    "canContact": true,
     "companyAccountId": 4424,
     "consumerTypeId": 2,
     "email": null,
@@ -352,6 +352,10 @@
   [
    "c_first",
    "Group meeting"
+  ],
+  [
+   "c_can_contact",
+   "1"
   ],
   [
    "cf_1307",

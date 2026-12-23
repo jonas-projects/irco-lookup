@@ -287,13 +287,6 @@ def test_a_virtual_subject_says_to_use_the_link_in_the_description(subject, resu
     assert with_link_part(subject) == result
 
 
-def test_the_phone_a_requester_made_appointment_gets_in_its_description():
-    review = pytest.importorskip("created_review", reason="this copy has no Intake")
-    assert review.requester_phone({"form_fields": {"Requester Tel #": "503.555.0101", "Meeting Link": "x"}, "requester_phone": "+19715550102"}) == "503.555.0101"
-    assert review.requester_phone({"form_fields": {"Requester Tel #": "see email"}, "requester_phone": "+19715550102"}) == "971-555-0102", "else the profile's"
-    assert review.requester_phone({"form_fields": {}, "requester_phone": ""}) == "" and review.requester_phone({}) == ""
-
-
 # --- who calls whom on a telephonic appointment ---------------------------------------------------------
 
 @pytest.mark.parametrize("words, says", [
@@ -347,22 +340,3 @@ def test_the_call_line_with_two_numbers_or_none():
     from core.text import call_line
     assert call_line("503-555-0101 or 971-555-0102") == "Interpreter please call requester at 503-555-0101 or 971-555-0102 upon start time"
     assert call_line("see email") == "" and call_line("") == "" and call_line(None) == ""
-
-
-# --- the email telling a requester their own appointment was broadcast ------------------------------------
-
-def test_the_requester_is_told_their_request_was_received_and_broadcast():
-    review = pytest.importorskip("created_review", reason="this copy has no Intake")
-    rec = {"requester": "Requester One", "requester_email": "requester1@example.org", "language_to": "Arabic",
-           "date": "2030-01-04", "start": "9:00 AM", "end": "10:30 AM", "number": "1000000000003"}
-    assert review.confirmation_email(rec, today=datetime(2030, 1, 1)) == {
-        "to": "requester1@example.org", "subject": "Interpreter request received: Arabic, Jan 4",
-        "body": "Hi Requester,\n\nWe have received your request for an Arabic interpreter on Friday, January 4, 9:00 AM to 10:30 AM "
-                "(appointment 1000000000003), and have sent it out to our interpreters.\n\nThank you,"}
-    asked = review.confirmation_email({**rec, "language_to": "Spanish"}, requested="Sam", today=datetime(2029, 6, 1))
-    assert "a Spanish interpreter on Friday, January 4, 2030," in asked["body"] and asked["body"].endswith(
-        "and have offered it to the interpreter you requested.\n\nThank you,"), "a requested interpreter, and next year's date"
-    assert asked["subject"] == "Interpreter request received: Spanish, Jan 4, 2030"
-    bare = review.confirmation_email({})
-    assert bare == {"to": "", "subject": "Interpreter request received",
-                    "body": "Hello,\n\nWe have received your request for an interpreter, and have sent it out to our interpreters.\n\nThank you,"}

@@ -31,6 +31,9 @@
       // empty fields add nothing, except row fields (bookings, invitees), whose empty slots keep rows aligned
       if (String(value).trim() !== "" || /^(b_|inv_|cf_)/.test(key) || key === "consumer_type") params.append(key, value);
     });
+    // "Can Contact?" is on unless unticked, so an unticked box has to say so (a checkbox alone sends nothing)
+    var canContact = form.elements.c_can_contact;
+    if (canContact && !canContact.checked) params.append("c_can_contact", "0");
     return params.toString();
   }
 

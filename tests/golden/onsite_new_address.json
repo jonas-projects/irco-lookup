@@ -21,7 +21,7 @@
    "clientRequiredName": "Requester One",
    "consumer": {
     "birthDate": "2015-03-04T00:00:00Z",
-    "canContact": false,
+    "canContact": true,
     "companyAccountId": 4424,
     "consumerTypeId": 6,
     "email": null,
