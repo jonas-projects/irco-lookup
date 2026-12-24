@@ -38,6 +38,12 @@ Boostlingo, shown, and not saved.
 - **Start**: double-click `Start IRCO tools.bat` (or the IRCO tools desktop shortcut), or run
   `python localapp/run.py`. It serves http://127.0.0.1:8765, answers only this computer, and opens
   the browser. Close the window to stop it.
+- **Light or dark**: every page has a light and a dark theme. Until you choose, the pages follow this
+  computer's own setting (Windows: Settings, Personalization, Colors, "Choose your default app mode"). **Dark**
+  or **Light** at the right of the header switches to that theme, and the choice is kept in that browser only
+  (its own storage for this site, `irco-theme`; nothing is sent anywhere or written to the data folder).
+  Choosing the theme the computer has anyway makes the pages follow the computer again. Sheets, report
+  pictures and scanned pages are shown as they are in both themes.
 - **From Gmail**, two ways (the home page has the steps):
   - **IRCO lookup button** (a bookmarklet; works in Edge): selected text (a number, email address or
     name) is looked up as is; a "… - Created" email opens that appointment; any other email opens

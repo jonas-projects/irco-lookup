@@ -1,29 +1,34 @@
 /* IRCO lookup. One stylesheet, in five parts: 1 tokens, 2 base, 3 layout, 4 components, 5 page-specific.
-   New rules go into components. No colour outside the token block. No dark mode.
+   New rules go into components. No colour outside the two token blocks: the light theme's and the dark theme's.
    The look is the one drawn in docs/mockups: IRCO's own colours (read from irco.org) and white text on a
-   darker blue for the primary button. Every text and background pair reaches a contrast of 4.5 to 1. */
+   darker blue for the primary button. Every text and background pair reaches a contrast of 4.5 to 1, in both
+   themes (tests/test_theme.py checks the pairs). */
 
-/* ---------------------------------------------------------------- 1. Tokens */
+/* ---------------------------------------------------------------- 1. Tokens
+   The light theme. A colour's name says what it is for, so a rule reads the same in both themes: the dark theme
+   below gives every colour here another value and changes nothing else. */
 :root {
   color-scheme: light;
 
   /* IRCO's own colours */
-  --blue: #04acff;          /* the brand blue: marks and edges only, never behind text (white on it is 2.5 to 1) */
+  --blue: #04acff;          /* the brand blue: marks and edges only, never behind white text (2.5 to 1) */
   --band: #e0f5fa;          /* the page header band, the open navigation item, a ticked choice */
   --heading: #424242;
   --text: #333333;
   --ink: #181d27;           /* subjects, labels, values */
   --grey-1: #f8fafc;        /* the page background */
   --grey-2: #f3f4f6;        /* hover, sunken boxes */
-  --white: #ffffff;
+  --surface: #ffffff;       /* cards, the header, menus, ghost buttons; also text on --ink or --bad-edge */
+  --field: #ffffff;         /* inside a text box */
+  --paper: #ffffff;         /* behind a piece of a scanned page: white in both themes */
 
   /* made for the app, to sit beside the blue */
-  --blue-deep: #0077b6;     /* the primary button, the focus ring. Never text on a tint */
-  --link: #00669c;          /* links and quiet buttons; the primary button with the pointer on it */
+  --blue-deep: #0077b6;     /* the focus ring, a ticked box, the edge of what is picked. Never text on a tint */
+  --link: #00669c;          /* links and quiet buttons */
   --muted: #5c6470;
   --line: #e2e6ea;
   --line-strong: #c9d0d8;
-  --control-line: #7f8a98;  /* edges of fields and ghost buttons: 3 to 1 on white */
+  --control-line: #7f8a98;  /* edges of fields and ghost buttons: 3 to 1 on the surface */
   --disabled-bg: #e6e9ed;
   --disabled-ink: #5c6470;
 
@@ -42,9 +47,17 @@
   --bad-wash: #fdecea;      --bad-edge: #c0392b;
 
   /* the primary button: white on the darker blue (4.9 to 1; 6.2 to 1 with the pointer on it) */
-  --btn-bg: var(--blue-deep);
-  --btn-ink: var(--white);
-  --btn-bg-hover: var(--link);
+  --btn-bg: #0077b6;
+  --btn-ink: #ffffff;
+  --btn-bg-hover: #00669c;
+
+  /* shadows, and what is laid over a colour for a moment */
+  --shadow: 0 8px 24px rgba(24, 29, 39, 0.14);          /* a menu, a panel over the page */
+  --shadow-soft: 0 6px 14px rgba(24, 29, 39, 0.12);     /* a card that stays on top while the page scrolls */
+  --shadow-pop: 0 12px 30px rgba(0, 0, 0, 0.14);        /* a list under a box, the loupe */
+  --veil: rgba(0, 0, 0, 0.1);                           /* the pointer on a small button inside a coloured chip */
+  --flash: rgba(245, 158, 11, 0.25);                    /* a field jumped to: amber for a moment */
+  --pressed: brightness(0.95);                          /* the pointer on a pill that is a button */
 
   --font-head: Figtree, Inter, system-ui, "Segoe UI", sans-serif;
   --font-body: Inter, system-ui, "Segoe UI", sans-serif;
@@ -52,12 +65,10 @@
   --radius: 10px;
   --radius-control: 8px;
   --header-h: 54px;         /* the sticky header; two rows below 1200px */
-  --shadow: 0 8px 24px rgba(24, 29, 39, 0.14);
-  --focus: 0 0 0 3px rgba(0, 119, 182, 0.35);
 
   /* Names the page-specific rules of part 5 still use. A page moves to the names above when it is rebuilt. */
-  --navy: var(--link);      --navy-hover: var(--ink);    --on-navy: var(--white);    --plum: var(--blue-deep);
-  --bg: var(--white);       --surface: var(--white);     --sunken: var(--grey-2);
+  --navy: var(--link);      --navy-hover: var(--ink);    --plum: var(--blue-deep);
+  --sunken: var(--grey-2);
   --error-bg: var(--bad-bg);          --error-ink: var(--bad-ink);
   --tile-0: var(--new-bg);            --tile-ink-0: var(--new-ink);
   --tile-1: var(--warn-bg);           --tile-ink-1: var(--warn-ink);
@@ -65,6 +76,56 @@
   --tile-3: var(--confirm-bg);        --tile-ink-3: var(--confirm-ink);
   --tile-4: var(--info-bg);           --tile-ink-4: var(--info-ink);
   --tap: 36px;
+}
+
+/* The dark theme: the same names on dark surfaces. static/js/theme.js puts data-theme on <html> before the page is
+   drawn: the choice made with the header's switch, or else what the computer is set to. Without it the page is light.
+   The states turn round (a dark tint, a light ink of the same hue), the edges get lighter so they still show, and the
+   primary button is the brand blue itself with dark text, which holds on a dark page (6.7 to 1). */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --band: #10303e;
+  --heading: #e8ecf1;
+  --text: #d3d9e1;
+  --ink: #f2f5f8;
+  --grey-1: #0e1319;
+  --grey-2: #222a36;        /* lighter than a card here: what the pointer is on comes forward */
+  --surface: #161c25;
+  --field: #0f141b;         /* a text box is a little darker than the card it sits on */
+
+  --blue-deep: #38a8e8;
+  --link: #6cc4f5;
+  --muted: #9aa5b3;
+  --line: #283140;
+  --line-strong: #384353;
+  --control-line: #74818f;
+  --disabled-bg: #252d39;
+  --disabled-ink: #97a1ae;
+
+  --new-bg: #4b2b13;        --new-ink: #ffc49a;
+  --info-bg: #0e3b58;       --info-ink: #a3d8ff;
+  --confirm-bg: #2f2b5e;    --confirm-ink: #cbc4ff;
+  --ok-bg: #143d2a;         --ok-ink: #9ee2b9;
+  --done-bg: #2a323e;       --done-ink: #c5cdd7;
+  --canceled-ink: #a9b2bd;
+  --warn-bg: #49390b;       --warn-ink: #ffd97a;
+  --bad-bg: #4f201d;        --bad-ink: #ffb3aa;
+  --quiet-ink: #b0b9c5;
+  --ok-wash: #11301f;       --ok-edge: #3fb078;
+  --warn-wash: #382c0b;     --warn-edge: #e2932f;
+  --bad-wash: #3a1917;      --bad-edge: #e86c5e;
+
+  --btn-bg: #04acff;
+  --btn-ink: #03202f;
+  --btn-bg-hover: #4dc4ff;
+
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  --shadow-soft: 0 6px 14px rgba(0, 0, 0, 0.45);
+  --shadow-pop: 0 12px 30px rgba(0, 0, 0, 0.6);
+  --veil: rgba(255, 255, 255, 0.16);
+  --flash: rgba(245, 158, 11, 0.32);
+  --pressed: brightness(1.15);
 }
 @media (max-width: 1199px) {
   :root { --header-h: 78px; }
@@ -98,7 +159,7 @@ label { display: block; font: 600 13px/1.3 var(--font-body); color: var(--ink); 
 main { padding: 16px 0 48px; }
 
 /* The header: name, grouped navigation, status. It wraps; it never runs off the window. */
-.site-header { position: sticky; top: 0; z-index: 20; background: var(--white); border-bottom: 1px solid var(--line-strong); }
+.site-header { position: sticky; top: 0; z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line-strong); }
 .site-header .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 53px; padding-top: 6px; padding-bottom: 6px; }
 .brand-group { display: flex; align-items: center; gap: 8px; }
 .brand { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; text-decoration: none; font: 700 17px/1.2 var(--font-head); color: var(--ink); }
@@ -125,10 +186,14 @@ main { padding: 16px 0 48px; }
 .menu[open] > summary::after { margin-top: 3px; transform: rotate(-135deg); }
 .menu-list {
   position: absolute; left: 0; top: calc(100% + 4px); z-index: 30; display: grid; min-width: 190px; padding: 4px;
-  background: var(--white); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow);
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow);
 }
 .menu-list a { display: flex; }
 .status-area { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+/* The theme switch: its words say what a click does, so only the one that fits the theme in use is shown */
+.site-header .btn.theme-switch { min-height: 24px; padding: 0 6px; font-size: 12px; }      /* no taller than a pill, and narrow: the header keeps its one row at 1200 px */
+.theme-switch .when-dark, :root[data-theme="dark"] .theme-switch .when-light { display: none; }
+:root[data-theme="dark"] .theme-switch .when-dark { display: inline; }
 @media (max-width: 1199px) {
   .site-header .nav { order: 3; flex-basis: 100%; }   /* name and status on the first row, navigation on the second */
 }
@@ -159,7 +224,7 @@ main { padding: 16px 0 48px; }
 }
 .btn:hover { background: var(--btn-bg-hover); color: var(--btn-ink); }
 .btn.small { min-height: 30px; padding: 0 10px; font-size: 13px; }
-.btn.ghost { background: var(--white); color: var(--ink); border-color: var(--control-line); }
+.btn.ghost { background: var(--surface); color: var(--ink); border-color: var(--control-line); }
 .btn.ghost:hover { background: var(--grey-2); color: var(--ink); }
 .btn.quiet { padding: 0 8px; background: transparent; color: var(--link); }
 .btn.quiet:hover { background: var(--grey-2); color: var(--ink); text-decoration: underline; }
@@ -184,7 +249,7 @@ label.btn { margin: 0; }
 .pill.state-confirm { background: var(--confirm-bg); color: var(--confirm-ink); }
 .pill.state-scheduled, .pill.ok { background: var(--ok-bg); color: var(--ok-ink); }
 .pill.state-done { background: var(--done-bg); color: var(--done-ink); }
-.pill.state-canceled { background: var(--white); color: var(--canceled-ink); border-color: var(--control-line); }
+.pill.state-canceled { background: var(--surface); color: var(--canceled-ink); border-color: var(--control-line); }
 .pill.warn { background: var(--warn-bg); color: var(--warn-ink); }
 .pill.bad { background: var(--bad-bg); color: var(--bad-ink); }
 .pill.quiet, .pill.status { background: var(--grey-2); color: var(--quiet-ink); border-color: var(--line-strong); }
@@ -213,7 +278,7 @@ span.error { margin: 0; padding: 0; border: 0; background: none; color: var(--ba
 .ok-text { color: var(--ok-ink); }
 
 /* Cards */
-.card { background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .card.pad { padding: 14px 16px; }
 .card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; margin-bottom: 10px; }
 .empty { text-align: center; padding: 32px 22px; color: var(--muted); }
@@ -239,7 +304,7 @@ input[type=text], input[type=search], input[type=email], input[type=tel], input[
 input[type=number], input[type=datetime-local], select, textarea {
   min-height: 36px; padding: 6px 10px;
   border: 1px solid var(--control-line); border-radius: var(--radius-control);
-  background-color: var(--white); color: var(--ink); font: 400 14px/1.4 var(--font-body);
+  background-color: var(--field); color: var(--ink); font: 400 14px/1.4 var(--font-body);
 }
 input[type=text], input[type=search], input[type=email], input[type=tel], input[type=password] { width: 100%; }
 input[aria-invalid=true] { border-color: var(--bad-edge); box-shadow: inset 0 0 0 1px var(--bad-edge); }
@@ -253,6 +318,13 @@ select {
 input:disabled, select:disabled, textarea:disabled {
   background-color: var(--disabled-bg); color: var(--disabled-ink); border-style: dashed; cursor: not-allowed;
 }
+/* A file box that shows itself (OHP check): the browser's own button drawn as a small ghost button, so it follows the theme */
+input[type=file] { max-width: 100%; font: 400 13px/1.4 var(--font-body); color: var(--ink); }
+input[type=file]::file-selector-button {
+  min-height: 30px; margin-right: 8px; padding: 0 10px; border: 1px solid var(--control-line); border-radius: var(--radius-control);
+  background: var(--surface); color: var(--ink); font: 600 13px/1 var(--font-head); cursor: pointer;
+}
+input[type=file]::file-selector-button:hover { background: var(--grey-2); }
 .help { margin: 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
 /* A small form on one row of a list: a short box, its button, and what happened */
 .row-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 4px; }
@@ -289,17 +361,17 @@ input:disabled, select:disabled, textarea:disabled {
 .chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .chip {
   display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 11px;
-  border: 1px solid var(--control-line); border-radius: 999px; background: var(--white); color: var(--ink);
+  border: 1px solid var(--control-line); border-radius: 999px; background: var(--surface); color: var(--ink);
   font: 600 13px/1 var(--font-body); text-decoration: none; white-space: nowrap;
 }
 .chip b { font-variant-numeric: tabular-nums; }
 .chip:hover { background: var(--grey-2); color: var(--ink); }
-.chip[aria-current="true"], .chip[aria-current="true"]:hover { background: var(--ink); border-color: var(--ink); color: var(--white); }
+.chip[aria-current="true"], .chip[aria-current="true"]:hover { background: var(--ink); border-color: var(--ink); color: var(--surface); }
 
 /* Text that carries a state's ink: something to do (no interpreter yet), something likely to go wrong */
 .t-needs { color: var(--new-ink); font-weight: 600; }
 .t-bad { color: var(--bad-ink); }
-kbd { display: inline-block; min-width: 18px; padding: 0 4px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 4px; background: var(--white); font: 600 11px/16px var(--font-body); text-align: center; color: var(--ink); }
+kbd { display: inline-block; min-width: 18px; padding: 0 4px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 4px; background: var(--surface); font: 600 11px/16px var(--font-body); text-align: center; color: var(--ink); }
 
 /* Lines: a list with one line per item, the hour in a rail at the left, the one thing to know at the right.
    A line can be picked (it then shows in a side panel). Day view. */
@@ -325,7 +397,7 @@ kbd { display: inline-block; min-width: 18px; padding: 0 4px; border: 1px solid 
 .line-mark .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .line-empty { padding: 16px; }
 .now-line { position: relative; height: 0; border-top: 2px solid var(--bad-edge); }
-.now-line span { position: absolute; top: -10px; right: 12px; padding: 0 6px; border-radius: 4px; background: var(--bad-edge); color: var(--white); font: 700 11px/18px var(--font-body); }
+.now-line span { position: absolute; top: -10px; right: 12px; padding: 0 6px; border-radius: 4px; background: var(--bad-edge); color: var(--surface); font: 700 11px/18px var(--font-body); }
 @media (max-width: 1100px) {
   .line { grid-template-columns: 48px 62px 116px minmax(0, 1fr) 128px; }
   .line-who { display: none; }
@@ -404,7 +476,7 @@ kbd { display: inline-block; min-width: 18px; padding: 0 4px; border: 1px solid 
 @media (max-width: 1040px) {
   .sheet-layout { grid-template-columns: 1fr; }
   .sheet-side { order: -1; top: var(--sheet-top, 54px); z-index: 5; }       /* stays in view above the boxes */
-  .sheet-side .card { box-shadow: 0 6px 14px rgba(24, 29, 39, 0.12); }
+  .sheet-side .card { box-shadow: var(--shadow-soft); }
   .sheet-view { height: 34vh; min-height: 190px; }
   .sheet-side .card.pad { padding-top: 8px; padding-bottom: 8px; }
   .sheet-side .card-head { margin-bottom: 4px; }
@@ -607,7 +679,7 @@ p.warn { background: var(--bad-wash); border: 2px solid var(--bad-edge); border-
 .bookings-list li span { color: var(--muted); }
 .bookings-list li.bad strong { color: var(--error-ink); }
 .place-box { position: relative; }
-.suggestions { position: absolute; left: 0; right: 0; z-index: 5; margin: 4px 0 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.12); max-height: 300px; overflow-y: auto; overflow-x: hidden; }
+.suggestions { position: absolute; left: 0; right: 0; z-index: 5; margin: 4px 0 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow-pop); max-height: 300px; overflow-y: auto; overflow-x: hidden; }
 .suggestions li[role=option] { padding: 8px 12px; border-radius: var(--radius-control); cursor: pointer; overflow-wrap: anywhere; }
 .suggestions li[role=option]:hover, .suggestions li.active { background: var(--sunken); }
 .suggestions li small { display: block; color: var(--muted); font-size: 13px; }
@@ -627,7 +699,7 @@ p.warn { background: var(--bad-wash); border: 2px solid var(--bad-edge); border-
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; min-height: 28px; align-items: center; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 12px; border-radius: 999px; background: var(--tile-4); color: var(--tile-ink-4); font-size: 13px; font-weight: 600; }
 .chip button { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 4px; border-radius: 999px; }
-.chip button:hover { background: rgba(0, 0, 0, 0.1); }
+.chip button:hover { background: var(--veil); }
 .chips .hint { margin: 0; }
 .booking-row .row-tools { gap: 6px; }
 /* Fields the scheduler always fills in: a coloured edge, amber until filled, then green */
@@ -652,8 +724,8 @@ p.warn { background: var(--bad-wash); border: 2px solid var(--bad-edge); border-
 .paste-card summary { cursor: pointer; margin: 0; }
 .paste-card textarea { margin-top: 10px; }
 button.pill.jump { cursor: pointer; }
-button.pill.jump:hover { filter: brightness(0.95); text-decoration: underline; }
-@keyframes flash-field { 0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.0); background: rgba(245, 158, 11, 0.25); } 100% { box-shadow: none; background: transparent; } }
+button.pill.jump:hover { filter: var(--pressed); text-decoration: underline; }
+@keyframes flash-field { 0% { background: var(--flash); } 100% { background: transparent; } }
 .flash { animation: flash-field 1.8s ease-out; border-radius: var(--radius); }
 label.label-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .btn.small.inline { min-height: 26px; padding: 0 10px; font-size: 12px; margin-left: 4px; }
@@ -708,9 +780,9 @@ form.inline { display: inline; }
 .ts-grid td.ts-unsure { background: var(--warn-wash); }
 .ts-grid td.ts-checked { background: var(--ok-wash); }
 .ts-loupe { position: fixed; left: 16px; top: 16px; z-index: 20; display: flex; gap: 12px; align-items: flex-start;
-  max-width: calc(100vw - 32px); padding: 10px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 10px 30px rgba(0, 0, 0, .18); }
+  max-width: calc(100vw - 32px); padding: 10px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow-pop); }
 .ts-loupe[hidden] { display: none; }
-.ts-loupe-img { background-repeat: no-repeat; border-radius: 6px; border: 1px solid var(--line); background-color: var(--white); flex: none; max-width: 70vw; }
+.ts-loupe-img { background-repeat: no-repeat; border-radius: 6px; border: 1px solid var(--line); background-color: var(--paper); flex: none; max-width: 70vw; }
 .ts-loupe-side { min-width: 140px; max-width: 280px; }
 .ts-loupe-label { margin: 0 0 6px; }
 .ts-alts p { margin: 0 0 4px; }
@@ -754,7 +826,7 @@ form.inline { display: inline; }
 .mb-checks { margin: 6px 0 10px; }
 .mb-check { border-left: 3px solid var(--warn-edge); padding: 6px 10px; margin: 6px 0; background: var(--sunken); border-radius: 0 8px 8px 0; }
 .mb-check .actions { margin-top: 6px; align-items: center; flex-wrap: wrap; gap: 6px; }
-.mb-snippet { background-repeat: no-repeat; border: 1px solid var(--line-strong); border-radius: 6px; margin-top: 4px; max-width: 100%; background-color: var(--white); }
+.mb-snippet { background-repeat: no-repeat; border: 1px solid var(--line-strong); border-radius: 6px; margin-top: 4px; max-width: 100%; background-color: var(--paper); }
 .mb-peek { margin: 4px 0; }
 .mb-peek .mb-snippet { display: block; }
 .mb-report { margin-top: 16px; }

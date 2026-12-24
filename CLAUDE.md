@@ -191,21 +191,33 @@ Server behaviour:
 - **No `style` attribute, ever.** The app's content-security policy blocks it, silently. A test
   checks the templates. For spacing there are helper classes at the end of `site.css` (`mt`, `mt-s`,
   `tight`).
-- No colour outside the token block at the top. The tokens are IRCO's own palette, read from
-  irco.org, plus a few made to sit beside it. There is no dark mode: do not add
-  `prefers-color-scheme` rules.
-- Text on a coloured background must reach a contrast of 4.5 to 1. White on IRCO's brand blue
-  (`--blue`) does not, so that blue is for marks and edges only; a button is white on `--blue-deep`,
+- No colour outside the two token blocks at the top: the light theme's (`:root`) and the dark
+  theme's (`:root[data-theme="dark"]`). The tokens are IRCO's own palette, read from irco.org, plus
+  a few made to sit beside it. A token is named for what it is for (`--surface`, `--field`, `--ink`),
+  never for how it looks, so one rule serves both themes.
+- **A new colour gets a value in both blocks**, and a rule never mentions a theme: no
+  `prefers-color-scheme` rule and no `[data-theme]` selector outside the token block (the switch's
+  own two words are the one exception). `static/js/theme.js` puts `data-theme` on `<html>` before
+  the page is drawn: the header's switch if it was used (kept in the browser), else the computer's
+  setting. `tests/test_theme.py` checks all of this; a new pairing of text and background is added
+  to its lists.
+- Text must reach a contrast of 4.5 to 1 on what it stands on, in both themes; an edge that says
+  something (a field, a focus ring) 3 to 1. White on IRCO's brand blue (`--blue`) does not, so that
+  blue is for marks and edges only; the primary button takes its colours from `--btn-bg` and
+  `--btn-ink` (white on a darker blue in the light theme, dark on the brand blue in the dark one),
   a link is `--link`.
 - Buttons: a plain `.btn` is the primary one, and there is one per card or page header; the rest are
   `.ghost` (an edge) or `.quiet` (text only). Buttons on every row of a list are `.quiet`. A
   disabled button must look disabled; `.btn:disabled` does that.
 - A state is never shown by colour alone: a `.pill` always carries the word. `state_pill` gives an
   appointment's state its colour.
-- Check a changed page at 1440 px and 900 px wide: the document must not be wider than the window.
+- Check a changed page at 1440 px and 900 px wide, in the light and in the dark theme: the document
+  must not be wider than the window, and nothing may be hard to read in either.
 
 ## Scripts
 
+- `static/js/theme.js` is the one script in the `<head>`, and the one that is not a module: it picks
+  the theme before anything is drawn and runs the header's switch. Nothing else goes into it.
 - `static/js/core.js` is an ES module loaded on every page; it also runs the HealthTrio pill. A
   page script that is a module imports from it: `api` (one answer shape, never throws), `el`,
   `busy`, `statusLine`, `copyText`, `poll`. Do not write another fetch wrapper, clipboard routine
@@ -230,7 +242,7 @@ Server behaviour:
 ## Before you say a change is done
 
 1. `pytest` passes, and the golden files are unchanged or their diff is what you meant.
-2. Each page you touched was opened in the development copy (header: **Dry run**) at both widths,
-   and the browser console shows no error.
+2. Each page you touched was opened in the development copy (header: **Dry run**) at both widths
+   and in both themes, and the browser console shows no error.
 3. The README section is current.
 5. You wrote nothing to Boostlingo, or the user asked for exactly that write.

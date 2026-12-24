@@ -6,6 +6,8 @@
   <meta name="robots" content="noindex, nofollow">
   <title>{% block title %}IRCO lookup{% endblock %}</title>
   <meta name="referrer" content="no-referrer">
+  {#- theme.js comes first and is not a module: it says light or dark before anything is drawn, so a dark page never flashes white #}
+  <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap">
@@ -41,6 +43,9 @@
       <div class="status-area">
         <a href="#" class="pill ht-off" id="ht-pill" data-url="{{ url_for('mchd.healthtrio') }}" title="HealthTrio session">HealthTrio: …</a>
         {% if not dry_run %}<span class="pill quiet" title="Runs on this computer only; it writes to Boostlingo when you save, edit or broadcast">This computer</span>{% endif %}
+        {#- The word says what a click gives; site.css shows the one of the pair that fits the theme, theme.js does the switching.
+            One short word: with "HealthTrio: sign in" beside it the header has room for no more on one row at 1200 px. #}
+        <button type="button" class="btn quiet small theme-switch" data-theme-switch title="Switch between light and dark pages. The choice is kept in this browser; until you choose, the pages follow this computer's setting."><span class="when-light">Dark</span><span class="when-dark">Light</span></button>
       </div>
     </div>
   </header>
