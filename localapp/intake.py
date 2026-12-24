@@ -22,6 +22,8 @@ The JSON keys (all optional except account):
   broadcast          false to leave "Broadcast after creating" unticked; the form ticks it by default (each
                      appointment is then broadcast to every eligible interpreter, banned ones skipped)
   requested_interpreter  full name(s) the email asks for; a broadcast then goes to them first, or only to them
+  excluded_interpreters  full name(s) the email says must not get the job (a conflict of interest), as a string or
+                     a list; the form's Don't invite box, left out of every broadcast of it
   copies             identical appointments to create for each date, e.g. one per interpreter for the
                      same session (IRCO books one appointment per interpreter)
   appointment_type   "New/Initial" or "Follow-Up"
@@ -54,6 +56,18 @@ out travel before it fills the form.
 
 prints the drive from IRCO Main at 5:00 am on that date (Google Routes API, pessimistic traffic),
 the travel total by IRCO's rule and the directions link. Needs GOOGLE_MAPS_API_KEY with Routes API.
+
+    python localapp/intake.py --interpreter "Ana" --language Spanish --account "Example Account" --requester requester1@example.org
+
+prints who in Boostlingo each name means and the one that would be picked; with --account and --requester, a
+first name that fits several is settled by who was on that requester's bookings, as the New appointment page does.
+
+    python localapp/intake.py --coverage --ohp DM901T2V --date 2027-01-11
+    python localapp/intake.py --coverage --last "One" --dob 2015-01-31 --date 2027-01-11 [--dental]
+
+prints a CareOregon client's coverage on that date, as the running IRCO lookup reads it from the
+HealthTrio window you are signed in to (the same lookup the paste box makes). Read only: it never
+starts the app, opens HealthTrio or signs in; when either isn't ready it says so and exits with 2.
 """
 
 import argparse
@@ -78,7 +92,7 @@ load_dotenv(HERE.parent / ".env")
 
 from boostlingo import Boostlingo, BoostlingoError  # noqa: E402
 from places import Places, PlacesError  # noqa: E402
-from core.text import (CALL_LINE, LINK_PART, REMINDER_TAG, SCHEDULING_CALL_MINUTES, is_phone, is_scheduling_call,  # noqa: E402
+from core.text import (CALL_LINE, LINK_PART, REMINDER_TAG, SCHEDULING_CALL_MINUTES, is_phone, is_scheduling_call, plural,  # noqa: E402
                        requested_first_names, requester_phones, says_who_calls, split_unit, with_call_line, with_link_part,
                        with_reminder_tag, with_requester_phone, family_phones, without_reminder_tag)
 import checks  # noqa: E402
@@ -245,6 +259,56 @@ def app_running() -> bool:
         return s.connect_ex((HOST, PORT)) == 0
 
 
+def ask_app(path: str, body: dict, timeout: float = 200) -> tuple[int, dict]:
+    """POST JSON to the running IRCO lookup on this computer: (HTTP status, its answer). Status 0 when it isn't running."""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(f"http://{HOST}:{PORT}{path}", data=json.dumps(body).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as exc:
+        try:
+            return exc.code, json.loads(exc.read() or b"{}")
+        except ValueError:
+            return exc.code, {}
+    except (urllib.error.URLError, OSError):
+        return 0, {}
+
+
+def coverage_info(details: dict, ask=ask_app) -> int:
+    """Print a CareOregon client's coverage as the running app finds it in HealthTrio. 0 when HealthTrio was
+    asked (whatever it found), 2 when it couldn't be."""
+    status, answer = ask("/new/coverage", details)
+    if status == 0:
+        print(f"Coverage: not checked. IRCO lookup isn't running on this computer (port {PORT}). "
+              "Start it, sign in to HealthTrio from its header, then run this again.")
+        return 2
+    if not answer.get("ok"):
+        print(f"Coverage: not checked. {answer.get('error') or f'IRCO lookup answered HTTP {status}.'}")
+        return 2
+    cov = answer["coverage"]
+    on = datetime.strptime(cov["asof"], "%Y-%m-%d").strftime("%m/%d/%Y")
+    found = f"{cov.get('first', '')} {cov.get('last', '')}".strip()
+    print(f"CareOregon coverage on {on} (HealthTrio, through IRCO lookup):")
+    if cov.get("status") == "active":
+        print(f"Status: active, found by {cov.get('how')}")
+        print(f"Member: {found}, born {cov.get('dob') or 'not shown'}, member ID {cov.get('member_id') or 'not shown'}")
+        print(f"Benefit plan: {cov.get('plan') or 'not shown'}" + (f" ({cov['product']})" if cov.get("product") else ""))
+        if cov.get("start") or cov.get("end"):
+            print(f"Plan dates: {cov.get('start') or '?'} - {cov.get('end') or 'open'}")
+        if cov.get("member_id"):   # HealthTrio's member ID can carry a plan suffix (EN701G1H_BRG); the OHP id is the part before it
+            print(f"OHP/Billing Code: {cov['member_id'].split('_')[0]}")
+    elif cov.get("status") == "expired":
+        print(f"Status: no eligibility on {on}, found by {cov.get('how')}" + (f": {found}" if found else ""))
+        print("Check the client's details and coverage with the requester.")
+    else:
+        print(f"Status: not found (searched by {cov.get('how') or 'member ID'})")
+        print("Check the client's name, date of birth and OHP id with the requester.")
+    return 0
+
+
 def start_app() -> bool:
     env = dict(os.environ, IRCO_TOOLS_NO_BROWSER="1")
     flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
@@ -291,9 +355,21 @@ def account_info(name: str, client: Boostlingo) -> int:
     return 0
 
 
-def interpreter_info(requested: str, language: str, client: Boostlingo) -> int:
+def requester_hits(requester: str, account_id: int, client: Boostlingo) -> list[dict]:
+    """The account's active requesters a request's requester means: the one with that email address, else everyone
+    whose name holds every word given."""
+    want = norm(requester)
+    people = [r for r in client.requesters(account_id) if r.get("id") and not r.get("disabled")]
+    by_email = [r for r in people if norm(r.get("email")) == want]
+    words = [w for w in re.split(r"[\s,]+", want) if w and "@" not in w]
+    return by_email or [r for r in people if words and all(w in norm(r.get("name")) for w in words)]
+
+
+def interpreter_info(requested: str, language: str, client: Boostlingo, account: str = "", requester: str = "") -> int:
     """Print who in Boostlingo each requested name means (the skill's check before it writes requested_interpreter):
-    the closest active interpreters, those listed for the language marked, and the one that would be picked."""
+    the closest active interpreters, those listed for the language marked, and the one that would be picked. With the
+    account and the requester (email or name), a first name that fits several ("Ana") is settled the way the New
+    appointment page does it: by who was on that requester's bookings (appointments.requesters.past_interpreters)."""
     report = Report()
     language_id = None
     if language:
@@ -301,16 +377,31 @@ def interpreter_info(requested: str, language: str, client: Boostlingo) -> int:
         dicts = client.dictionaries()
         choices = [(l["id"], l.get("englishName") or l.get("name") or "") for l in dicts.get("languages") or [] if l.get("enabled") and l.get("id")]
         language_id = langlist.preferred_id(language) or pick(choices, language, "Language", report)
+    worked: dict = {}
+    if account and requester:
+        account_id = resolve_account(account, client, report)
+        hits = requester_hits(requester, account_id, client) if account_id else []
+        if len(hits) == 1:
+            import services
+            from appointments.requesters import past_interpreters
+            services.client = client   # the app's shared client, set here as create_app() does
+            worked = past_interpreters(account_id, hits[0]["id"])
+            print(f"Requester: {hits[0].get('name')}: {plural(len(worked), 'interpreter')} on their bookings in this account")
+        else:
+            print(f"Requester: couldn't tell who \"{requester}\" is in that account, so their past bookings weren't used"
+                  + (f" ({len(hits)} match)" if hits else "") + ("; give their email address" if "@" not in requester else ""))
     speaks = {p["id"] for p in client.interpreters(language_id)} if language_id else set()
-    matches = interpreter_names.match(requested, client.interpreters(), speaks)
+    matches = interpreter_names.match(requested, client.interpreters(), speaks, worked)
     if not matches:
         print("Interpreter: no name given")
         return 2
     for m in matches:
         picked = next((o for o in m["options"] if o["id"] == m["picked"]), None)
-        print(f"{m['asked']}: " + (f"{picked['name']} (picked)" if picked else "choose one below" if m["options"] else "nobody in Boostlingo has a name close to this"))
+        how = f"picked: on {picked['worked']} of this requester's bookings, the latest {picked['last']}" if picked and m["why"] == "history" else "picked"
+        print(f"{m['asked']}: " + (f"{picked['name']} ({how})" if picked else "choose one below" if m["options"] else "nobody in Boostlingo has a name close to this"))
         for o in m["options"]:
-            print(f"  - {o['name']}" + (" · listed for the language" if o["speaks"] else "") + f" · fit {o['score']:.2f}")
+            print(f"  - {o['name']}" + (" · listed for the language" if o["speaks"] else "")
+                  + (f" · on {o['worked']} of this requester's bookings" if o["worked"] else "") + f" · fit {o['score']:.2f}")
     return 0 if all(m["picked"] for m in matches) else 1
 
 
@@ -490,6 +581,11 @@ def build(request: dict, client: Boostlingo, places: Places, report: Report) -> 
     if str(request.get("requested_interpreter") or "").strip():
         q["requested"] = str(request["requested_interpreter"]).strip()
         report.ok(f"Requested interpreter: {q['requested']} (a broadcast goes to them first, or only to them, as usual for the language)")
+    excluded = request.get("excluded_interpreters")
+    excluded = ", ".join(str(x).strip() for x in excluded if str(x).strip()) if isinstance(excluded, list) else str(excluded or "").strip()
+    if excluded:
+        q["excluded"] = excluded
+        report.ok(f"Don't invite: {excluded} (left out of every broadcast of it)")
     if request.get("interpreters"):
         try:
             q["interpreters"] = max(1, min(int(request["interpreters"]), 20))
@@ -499,12 +595,7 @@ def build(request: dict, client: Boostlingo, places: Places, report: Report) -> 
 
     # Requester
     if request.get("requester"):
-        want = norm(request["requester"])
-        people = [r for r in client.requesters(account_id) if r.get("id") and not r.get("disabled")]
-        by_email = [r for r in people if norm(r.get("email")) == want]
-        words = [w for w in re.split(r"[\s,]+", want) if w and "@" not in w]
-        by_name = [r for r in people if words and all(w in norm(r.get("name")) for w in words)]
-        hits = by_email or by_name
+        hits = requester_hits(request["requester"], account_id, client)
         if len(hits) == 1:
             q["requester"] = hits[0]["id"]
             report.ok(f"Requestor: {hits[0].get('name')} ({hits[0].get('email')})")
@@ -513,11 +604,13 @@ def build(request: dict, client: Boostlingo, places: Places, report: Report) -> 
         else:
             report.skip(f"Requestor: nobody in {cc.get('name') or 'the account'} matches \"{request['requester']}\" (invite them in Boostlingo, or pick by hand)")
 
-    # Text fields
-    for key, param in (("subject", "subject"), ("description", "description"), ("notes", "notes"), ("suite", "suite")):
+    # Text fields. The request's notes (travel, coverage, billing lines) are the scheduler's own: they fill Local notes,
+    # which stays on this computer. Notes for PM is sent to Boostlingo and holds only what the scheduler types there.
+    for key, param, label in (("subject", "subject", "Subject"), ("description", "description", "Description"),
+                              ("notes", "local_notes", "Local notes"), ("suite", "suite", "Suite")):
         if str(request.get(key) or "").strip():
             q[param] = str(request[key]).strip()
-            report.ok(f"{key.capitalize()}: filled")
+            report.ok(f"{label}: filled")
     # The subject names a requested interpreter by first name only; the full name is what the broadcast matches, so
     # it is kept in the Requested interpreter box before the subject is shortened.
     if q.get("subject"):
@@ -742,10 +835,21 @@ def main() -> None:
     ap.add_argument("--travel", metavar="ADDRESS", help="print the drive from IRCO Main and the travel total, then exit")
     ap.add_argument("--interpreter", metavar="NAME", help="print who in Boostlingo a requested interpreter's name means, then exit")
     ap.add_argument("--language", help="the appointment's language for --interpreter: those listed for it rank first")
-    ap.add_argument("--date", help="assignment date for --travel, YYYY-MM-DD (default: today)")
+    ap.add_argument("--account", help="the account for --interpreter (with --requester): a name that fits several is settled "
+                                      "by who was on the requester's bookings")
+    ap.add_argument("--requester", help="the requester's email (or name) for --interpreter, with --account")
+    ap.add_argument("--coverage", action="store_true", help="print a CareOregon client's coverage from HealthTrio, through the running app, then exit")
+    ap.add_argument("--ohp", help="the client's OHP id for --coverage")
+    ap.add_argument("--last", help="the client's last name for --coverage (with --dob, when there is no OHP id)")
+    ap.add_argument("--dob", help="the client's date of birth for --coverage, YYYY-MM-DD")
+    ap.add_argument("--dental", action="store_true", help="for --coverage: a dental appointment (the dental plan is picked)")
+    ap.add_argument("--date", help="assignment date for --travel and --coverage, YYYY-MM-DD (default: today)")
     ap.add_argument("--no-open", action="store_true", help="don't open the browser")
     ap.add_argument("--print-url", action="store_true", help="print the full URL")
     args = ap.parse_args()
+    if args.coverage:
+        raise SystemExit(coverage_info({"member": args.ohp or "", "last": args.last or "", "dob": args.dob or "",
+                                        "date": args.date or "", "dental": args.dental}))
     if args.travel:
         try:
             on = datetime.strptime(args.date, "%Y-%m-%d").date() if args.date else datetime.now(travel.TZ).date()
@@ -761,7 +865,7 @@ def main() -> None:
     if args.interpreter:
         client = Boostlingo(BASE_URL, os.environ.get("BOOSTLINGO_EMAIL", ""), os.environ.get("BOOSTLINGO_PASSWORD", ""))
         try:
-            raise SystemExit(interpreter_info(args.interpreter, args.language or "", client))
+            raise SystemExit(interpreter_info(args.interpreter, args.language or "", client, args.account or "", args.requester or ""))
         except BoostlingoError as exc:
             raise SystemExit(f"Boostlingo lookup failed: {exc}")
     if args.account_info:
@@ -771,7 +875,7 @@ def main() -> None:
         except BoostlingoError as exc:
             raise SystemExit(f"Boostlingo lookup failed: {exc}")
     if not args.json:
-        ap.error("--json is required (or use --account-info NAME, --travel ADDRESS or --interpreter NAME)")
+        ap.error("--json is required (or use --account-info NAME, --travel ADDRESS, --interpreter NAME or --coverage)")
     raw = sys.stdin.read() if args.json == "-" else Path(args.json).read_text(encoding="utf-8")
     try:
         request = json.loads(raw)

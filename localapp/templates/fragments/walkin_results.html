@@ -1,0 +1,38 @@
+{#- Each sheet's five steps after "Yes" or Continue, and the numbers to keep. -#}
+<section class="card pad" id="w-results-card">
+  <div class="card-head"><h2>Each sheet's five steps</h2></div>
+  <ul class="run-list">
+    {% for r in results %}
+    <li>
+      <p class="run-title">{{ r.name }} · {{ r.label }}{% if r.number %} <span class="run-number">{% if r.url %}<a href="{{ r.url }}" target="_blank" rel="noopener">{{ r.number }}</a>{% else %}{{ r.number }}{% endif %}</span>{% endif %}</p>
+      <ol class="steps">{% for step in steps %}<li class="{{ 'done' if step in r.done else ('failed' if r.stopped and r.stopped.step == step else '') }}">{{ names[step] }}{{ ": done" if step in r.done else (": stopped" if r.stopped and r.stopped.step == step else "") }}</li>{% endfor %}</ol>
+      {% if r.finished %}
+      <p class="run-said ok-text">Done{% if r.dry %} (dry run: nothing was sent to Boostlingo){% endif %}. {{ r.said.get("upload", "") }}</p>
+      {% if r.left %}<p class="run-said error-text">{{ r.left }}</p>{% endif %}
+      {% else %}
+      <p class="run-said error-text">Stopped: {{ r.stopped.error }}</p>
+      <div class="actions tight">
+        {% if r.unsure and not r.number %}
+        <label class="small" for="w-number-{{ r.sheet }}">Its number, if it is in Boostlingo</label>
+        <input type="text" id="w-number-{{ r.sheet }}" class="run-number-box" inputmode="numeric" placeholder="1000000000000">
+        <button type="button" class="btn ghost small" data-do="continue" data-sheet="{{ r.sheet }}" data-number-box="w-number-{{ r.sheet }}">Carry on with that number</button>
+        <button type="button" class="btn quiet small" data-do="continue" data-sheet="{{ r.sheet }}" data-not-there="1">It is not there: create it</button>
+        {% else %}
+        <button type="button" class="btn ghost small" data-do="continue" data-sheet="{{ r.sheet }}">Continue</button>
+        {% endif %}
+        {% if r.url %}<a class="btn quiet small" href="{{ r.url }}" target="_blank" rel="noopener">Open in Boostlingo</a>{% endif %}
+      </div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% set numbered = results | selectattr("number") | list %}
+  {% if numbered %}
+  <div class="field">
+    <label for="w-copy">For the record</label>
+    <textarea id="w-copy" class="code-box" rows="{{ [numbered | length, 2] | max }}" readonly>{% for r in numbered %}{{ r.number }} {{ r.date }}
+{% endfor %}</textarea>
+    <div class="actions tight"><button type="button" class="btn quiet small" data-do="copy" data-from="w-copy">Copy</button></div>
+  </div>
+  {% endif %}
+</section>

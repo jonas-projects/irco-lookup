@@ -44,7 +44,7 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self' https://fonts.go
 JSON_READS = {"/ohp/status"}   # GET addresses that answer with data for a page's script, besides those ending in .json
 
 # The pages, in pages/<name>.py. One that is not there (a copy of the app without it) is left out, with its link.
-PAGES = ["lookup", "day", "new", "save", "saved", "broadcasts", "table", "mchd", "ohp", "email", "intake_todo", "missing_units", "watches"]
+PAGES = ["lookup", "day", "new", "save", "saved", "broadcasts", "table", "mchd", "walkin", "walkin_claude", "ohp", "email", "intake_todo", "missing_units", "watches"]
 
 
 def _page(label: str, endpoint: str, *also: str) -> tuple:
@@ -65,7 +65,7 @@ NAV = [
     _page("New appointment", "new.page", "save.page"),
     _page("Intake", "intake.page"),
     _page("Watches", "watches.page"),
-    _menu("Batch", _page("Table from image", "table.page"), _page("MCHD batch", "mchd.page"), _page("OHP check", "ohp.page")),
+    _menu("Batch", _page("Table from image", "table.page"), _page("MCHD batch", "mchd.page"), _page("Walk-in forms", "walkin.page"), _page("OHP check", "ohp.page")),
     _menu("History", _page("Saved", "saved.page"), _page("Broadcasts", "broadcasts.page"), _page("Missing units", "units.page")),
 ]
 

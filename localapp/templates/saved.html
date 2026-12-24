@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_ui.html" import page_header %}
+{% from "_ui.html" import page_header, fold %}
 {% block title %}Saved bookings – IRCO lookup{% endblock %}
 {% block wrap %}wide{% endblock %}
 {% block header %}
@@ -23,7 +23,9 @@
         <span class="subject-box" hidden><input type="text" name="subject" class="subject-input" value="{{ e.subject }}" aria-label="Subject">
           <span class="subject-actions"><button type="button" class="btn ghost small inline subject-travel" title="Put +$1hr Travel Pay | at the front; change the hours if needed">+ Travel pay</button>
           <button class="btn small inline" type="submit">Save</button> <button type="button" class="btn ghost small inline subject-cancel">Cancel</button></span></span></form>
-      {% else %}{{ e.subject }}{% endif %}</td>
+      {% else %}{{ e.subject }}{% endif %}
+      {% if e.excluded %}<p class="small muted">Don't invite: {{ e.excluded }}</p>{% endif %}
+      {% if e.local_notes %}{% call fold("Local notes", card=false) %}<p class="note-text small">{{ e.local_notes }}</p>{% endcall %}{% endif %}</td>
     <td class="nowrap">{{ e.language }}</td>
     <td class="nowrap">{% if e.queue %}{% if e.queue.status in ('pending', 'sending') %}<a href="{{ url_for('broadcasts.page') }}">Scheduled</a>{% elif e.queue.status == 'sent' %}{{ e.queue.result.sent }} interpreter{{ '' if e.queue.result.sent == 1 else 's' }}{% elif e.queue.status == 'canceled' %}<span class="muted">Canceled</span>{% else %}<span class="error" title="{{ e.queue.result.error }}">{{ 'Skipped' if e.queue.status == 'skipped' else 'Failed' }}</span>{% endif %}
       {% elif e.broadcast %}{{ e.broadcast }} interpreter{{ '' if e.broadcast == 1 else 's' }}{% if e.broadcast_from %} <span class="muted small">(from here, later)</span>{% endif %}
@@ -40,7 +42,7 @@
   </tbody>
 </table>
 </div>
-<p class="small muted mt">{{ entries | length }} booking{{ '' if entries | length == 1 else 's' }} recorded. Each line is written the moment Boostlingo confirms a save; nothing else is stored. <strong>Broadcast</strong> on a booking that wasn't broadcast when it was saved first checks Boostlingo: only one still New with nobody invited is sent to its eligible interpreters (banned ones skipped, broadcast-only rules kept), the same as the box next to Save. <strong>Edit</strong> next to a subject changes it in Boostlingo the way its Update Appointment form does (a forgotten travel pay prefix, for instance); interpreters stay as they are, and the row shows what Boostlingo has afterwards.</p>
+<p class="small muted mt">{{ entries | length }} booking{{ '' if entries | length == 1 else 's' }} recorded. Each line is written the moment Boostlingo confirms a save, with the form's Local notes (shown under the subject; they never went to Boostlingo); nothing else is stored. <strong>Broadcast</strong> on a booking that wasn't broadcast when it was saved first checks Boostlingo: only one still New with nobody invited is sent to its eligible interpreters (banned ones skipped, broadcast-only rules kept), the same as the box next to Save. <strong>Edit</strong> next to a subject changes it in Boostlingo the way its Update Appointment form does (a forgotten travel pay prefix, for instance); interpreters stay as they are, and the row shows what Boostlingo has afterwards.</p>
 <script src="{{ url_for('static', filename='saved.js') }}" defer></script>
 {% else %}
 <section class="card pad"><p class="muted">Nothing saved from here yet. Appointments created with the Save button or the payload page will be listed.</p></section>

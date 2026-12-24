@@ -52,6 +52,10 @@ Boostlingo, shown, and not saved.
   started by a button on a page (or, for a broadcast that was queued, by its time coming while the app runs):
   - it **creates appointments**: **Save to Boostlingo** on the New appointment page, the `/save` page and
     **Create** on the MCHD batch, each after a confirm step;
+  - for a visit that has already happened it does **five things in a row**: **Create the ready ones** (and
+    **Continue**) on Walk-in forms creates the appointment, puts the sheet's interpreter on it, marks it
+    Completed, uploads the sheet as its signature and adds the Verified Signature tag, after a confirm step
+    (see Walk-in forms);
   - it **broadcasts** them (invites interpreters): right after a save when that box is ticked, later from
     the queue or for an MCHD group (see Broadcast later and MCHD batch), and from **Broadcast** on the Saved
     page and **Send now** on the Broadcasts page;
@@ -98,7 +102,7 @@ Boostlingo, shown, and not saved.
   off it, a cancellation), read when the panel opens from `GET /api/web/appointment/history/{id}` through
   `/day/history/<id>.json`. Keys: ↑ ↓ or j k move, Enter opens the details page, / searches, Esc closes the
   panel, ← → go to the day before or after. Without scripts the chips are links and the filters a form. It opens on Needs attention: every active booking with no interpreter set yet
-  (draft, new, broadcasted, confirm interpreters), and every active booking with a duplicate or team tag or a
+  (draft, new, broadcasted, confirm interpreters), and every active booking with a "Possible duplicate" tag or a
   check's warning or note below, whatever its state (this was a separate "Flagged" filter; `?show=flagged`
   still works). "Active" adds the rest, and canceled and archived are hidden unless chosen. Uses
   `POST /api/web/appointment/appointments {start, end}` without `tabularMode` (much faster, and only
@@ -108,15 +112,17 @@ Boostlingo, shown, and not saved.
   duplicate"; an overlapping ASL/CDI pair, or titles that cite each other's number, is a neutral
   "Team booking"; the same person later that day is a muted note. Group names ("Multiple students")
   are ignored, since on the clinic accounts same-language, same-clinic, overlapping bookings for
-  different patients are normal. Tagged bookings are under Needs attention, and each tag links to
+  different patients are normal. A possible duplicate is under Needs attention; a team booking or the
+  later note only shows on its line (under Active), since a covered pair is fine. Each tag links to
   the other booking. **Time and mode checks** (`localapp/checks.py`, shared with the New appointment
   page) tag each active booking: under 1 hour, over 5 hours (except whole-day accounts), a start before
   7 AM or at/after 8 PM, a long Simultaneous booked once, a time in the subject that isn't the booking's,
   a meeting link on an onsite booking, a third-party virtual whose subject doesn't say where the link is
   (the team writes `Zoom: **LINK in description** (only use this link)`, or `(link to be provided)` until it comes),
   and a telephonic booking that doesn't say who calls whom. The same rules add to the New appointment
-  page's warnings, where the description and PM notes are checked too (a third-party virtual with no
-  link at all). **Broadcast checks**: a New or Draft booking that starts within 3 days (warning) or was
+  page's warnings, where the description is checked too (a third-party virtual with no link at all).
+  Only the subject and description are read: interpreters never see the PM notes, so a time or a link
+  written there raises nothing. **Broadcast checks**: a New or Draft booking that starts within 3 days (warning) or was
   created over 2 days ago (note) is tagged "Not broadcast yet" with its age; a subject that requests an
   interpreter by name ("requesting Tommy Nguyen or Phuc Dam") is checked against who is assigned, and
   while still broadcasted reminds you to check it went to them first. **A first broadcast that stalled**
@@ -136,7 +142,12 @@ Boostlingo, shown, and not saved.
   the subject, and a consumer name under three letters ("CR" is accepted as a placeholder). On the New
   appointment page only, where the description is visible: a school conference without a parking note,
   a Multco Preschool & Early Learning booking without its billing code, an IRCO program booking without
-  a project or program name, and a vendor (Propio, Singing Resource) request without a contact number.
+  a project or program name, a vendor (Propio, Singing Resource) request without a contact number, and an ODDS form
+  note (e.g. "ODHS ODDS Form Required (ILB will email)") on an ODHS account that isn't ODDS: only ODHS ODDS (an ODHS
+  account whose name has ODDS or Developmental Disabilities: the ODDS office, its Stabilization & Crisis Unit) needs
+  the form, never Child Welfare, Aging & People with Disabilities, the Home Care Commission or other divisions
+  (`checks.is_odds_account`). An ODDS account's form instead says the booking needs the ODDS form and that saving
+  adds it to Watches (see Watches).
   **Late cancellations** (shown under Canceled or Everything): a booking canceled inside the 24-hour
   policy (48 for ASL and CDI) says how long before the start it was canceled and who was assigned, as a
   reminder to close it with fees and send the cancel-with-pay email; canceled after the start is a warning.
@@ -199,6 +210,11 @@ Boostlingo, shown, and not saved.
   as "Will this meeting be recorded?" is sent as one option id, which starts at "No this meeting is not
   recorded". (Boostlingo drops a list of ids for such a question without an error, so bookings saved
   before 2026-12-15 showed it unanswered unless they were edited afterwards.)
+  **Local notes**, at the end of Options & Notes, are for the scheduler only: they ride in the page's
+  address like every other field but are never put in the payload. Saving keeps them with each booking's
+  line in `saved.jsonl` (`local_notes`, left out when empty), and **Saved** shows them folded under the subject.
+  A pasted request's `notes` (the travel calculation, a CareOregon billing code) fill Local notes;
+  Notes for PM, which Boostlingo stores, holds only what is typed into it (or a copied payload's own notes).
   **Several dates and more bookings** make many appointments at once, something Boostlingo's own
   form can't do. The Dates box takes one or more dates (shown as chips; the date picker adds one,
   **+1 week** adds the week after the latest), one appointment per date. Each **More bookings** row
@@ -213,7 +229,7 @@ Boostlingo, shown, and not saved.
   to the lookup here. Copied a payload earlier? `/save` takes the pasted JSON (one appointment or a
   list), shows a summary, and creates it after you confirm. Every appointment created from here is
   recorded in `%USERPROFILE%\.irco-tools\saved.jsonl` (time, Boostlingo number, account, start,
-  subject, language) and listed, newest first with links, on **Saved** (under History in the header; `/saved`).
+  subject, language, the form's Local notes and its Don't invite list) and listed, newest first with links, on **Saved** (under History in the header; `/saved`).
   A saved booking that wasn't broadcast at the time has a **Broadcast** button there (`POST /saved/broadcast`):
   it first reads the appointment in Boostlingo and sends only when it is still New (or Draft approval),
   nobody has been invited and it hasn't started; one already broadcast there by hand, scheduled,
@@ -296,6 +312,26 @@ Boostlingo, shown, and not saved.
   Broadcast button; 43 would be Quick schedule). Interpreters with a conflict at that time are invited
   as Boostlingo's own "select all" does. The result line says how many were invited and how many
   banned were skipped (hover for the names); the Saved page keeps the count.
+  **How many, before saving**: "Save N to Boostlingo" opens the confirm step, which also says about how many
+  interpreters the broadcast would invite (`GET /new/broadcast-preview.json`, reads only; nothing is created to count
+  them). Boostlingo lists who is eligible only for an appointment that exists (its own form shows nobody before
+  saving), so a booking in the same language and translation type within 14 days either side of today stands in
+  (`POST /api/web/appointment/appointments {start, end}`): the latest on the same account, else the latest on any
+  account, with that account's bans and broadcast-only rule left aside and the line saying this account's aren't
+  known. Its roster is read as above, plus the interpreters already on it (the roster leaves those out;
+  `GET /api/web/appointment/appointment`), and the same rules applied: banned left out, a broadcast-only rule, the
+  placeholder below, the gender preference, a requested interpreter and what everyone else gets. The line names the
+  booking it went by. Nothing like it at all: it says how many interpreters Boostlingo lists for the language instead. Several dates of one kind share a line;
+  rows that differ in account, language, type or gender preference get one each. Conflicts at the time aren't
+  counted (they are invited anyway), and the count can differ from the real one when interpreters change.
+  **On-demand Reservations** is a placeholder, not a person (`PLACEHOLDERS` in `interpreter_names.py`). It is
+  never in a broadcast to everyone eligible, in any step: a save's broadcast, a queued or "rest" one, Saved's and
+  Intake's Broadcast, the MCHD batch's groups (a group whose first appointment it took is not offered to it; the
+  rest go to everyone). It is invited only when you name it in full in Requested interpreter; a near spelling or
+  part of the name never finds it, there or in the picker. When it is the only one eligible (or the only one left
+  for "everyone else"), nobody is invited and the result says so in red, "Created, but not broadcast: Nobody is
+  eligible but On-demand Reservations...", so you can invite it in Boostlingo if it is one of its special cases.
+  A broadcast-only rule that names it alone is flagged the same way rather than widened to everyone.
   **Gender preference**: with nobody requested by name, the appointment's gender preference shapes who is
   invited. **Male Only** or **Female Only**: Boostlingo's eligible list is narrowed further to drop anyone whose
   profile names the other gender (one whose profile names none stays), here and in the later step after a
@@ -322,7 +358,16 @@ Boostlingo, shown, and not saved.
   compared word by word without accents or case, a near spelling counting ("Shaima" finds "Shayma Example",
   "Sofia Exampel" finds "Sophia Binh Example"); a name is picked only when one interpreter fits clearly better,
   or when only one of several equally close is listed for the booking's language, and otherwise left for you
-  to choose. The list is IRCO's active interpreters (`GET /api/web/account/data` for IRCO's company, then
+  to choose. **A first name that fits several** ("Ana" fits every Ana) is settled by the requester's own past
+  bookings when the form has a requester: the interpreters the appointment list shows on each of their bookings in
+  this account (one search by the requester's name, `POST /api/web/appointment/appointments {search}`, kept for 10
+  minutes; no other reads) are counted, and among the equally close names the one who was on them is picked, or the
+  one on at least twice as many as the next. Beside the pick: "picked Ana Example, who was on 50 of this requester's
+  bookings, the latest Mon, Dec 14", and each choice in the list says how many of theirs it was on. About as many
+  for two of them: left for you to choose. History never outweighs a closer name ("Ana Two" still picks Ana Two).
+  The Don't invite box doesn't use it. The intake skill's check does the same:
+  `intake.py --interpreter "Ana" --language Spanish --account "<account>" --requester "<email>"` prints the pick and
+  how many of the requester's bookings each choice was on. The list is IRCO's active interpreters (`GET /api/web/account/data` for IRCO's company, then
   `GET /api/web/company-users/users/{company}` in pages of 1000, all and for the language; locked accounts
   left out), kept in memory for 6 hours. The picks (Boostlingo ids) go with the form as `requested_ids`, are
   kept with a queued broadcast (`requested_ids` in `broadcasts.json`) and in the Saved record, and the
@@ -348,7 +393,17 @@ Boostlingo, shown, and not saved.
   except those listed in `BOOSTLINGO_REQUESTED_ONLY_LANGUAGES` in `.env` (names as Boostlingo lists them,
   comma-separated). The form shows which is usual for the chosen language and lets you pick the other for
   this booking. A name nobody matches invites nobody at first and says so, so you can sort it out in
-  Boostlingo; with First the others still follow at their time. The Saved page's **Broadcast** and the
+  Boostlingo; with First the others still follow at their time. **Don't invite**: the box under Requested
+  interpreter takes the names a request says must never get the job (a conflict of interest; the request block's
+  `excluded_interpreters`, a name or a list, fills it, and Intake's reading of an email does too). Each name is
+  matched like a requested one, with the Boostlingo interpreter it means shown under the box ("Not in Boostlingo"
+  when nobody active has it). Those interpreters, by the ids picked and by the names (a close spelling counts, so
+  one too few is invited rather than the wrong one), are left out of every broadcast of the booking: the one right
+  after saving, one set for later, the "everyone else" step, the Saved page's Broadcast, and the count before
+  saving; a requested interpreter on the list isn't invited either. The list is kept with the booking's line in
+  `saved.jsonl` (`excluded`, `excluded_ids`), which every later broadcast reads, and Saved shows it; the result line
+  says who was left out. The Day view's "Not sent to all" check doesn't count them as still to invite. Bookings
+  made elsewhere (a requester's own on Intake, the MCHD batch) have no list. The Saved page's **Broadcast** and the
   Intake page's broadcast of a requester's own appointment follow the same rule, going by the name given when
   the appointment was saved or, failing that, the names after "Requested:" in its subject. A subject names a
   requested interpreter by first name only ("Requested: Shayma"); a pasted request whose subject carries a
@@ -392,24 +447,40 @@ Boostlingo, shown, and not saved.
   the page. Without scripts the same page works with an **Update preview** button. The address bar always holds the current field values, so a filled-in
   form can be bookmarked as a template. Nothing is sent until you press Save and confirm. Not mirrored yet: recurring series, rate overrides, "Save to
   Locations for Account", Google-Places geocoding of a typed address.
+- **CareOregon coverage for the command line**: `python localapp/intake.py --coverage --ohp <OHP id> --date YYYY-MM-DD`
+  (or `--last <last name> --dob YYYY-MM-DD` instead of `--ohp`, and `--dental` for a dental visit) prints a client's
+  coverage on that date: status, how it was found, member name, birth date and ID, benefit plan and plan dates.
+  By last name and date of birth it is given no first name, so check the member name it prints: siblings born the
+  same day share both. It
+  asks the running app (`POST /new/coverage`, the client's details in the body), which reads the HealthTrio window you
+  are signed in to, the same lookup the paste box makes. Read only: it never starts the app, opens the HealthTrio
+  window or signs in; when the app isn't running or HealthTrio isn't signed in it says so. Each check is a line in
+  `lookups.log` (`skill:careoregon` and the status, no names).
 - The site's content-security policy allows scripts only from the app itself (`script-src 'self'`);
   no inline code and nothing from third parties.
 - **What's kept on this computer**, all in `%USERPROFILE%\.irco-tools` (`IRCO_TOOLS_HOME` moves it) and
   never in the repository. Several of these files hold names or appointment details:
   - `lookups.log`: one line per lookup or action (time, appointment number or the email addresses searched,
     outcome). A save that Boostlingo refused is logged with the payload it refused, which holds that
-    appointment's details; a broadcast to a requested interpreter is logged with the name asked for.
+    appointment's details; a broadcast to a requested interpreter is logged with the name asked for. A
+    HealthTrio session check that fails is logged once with its reason.
   - `saved.jsonl`: the appointments created from here (see the Saved page above), each with the requested
     interpreter's name, the Boostlingo interpreters picked for it (`requested_ids`), and whether they were to be
-    invited first or only, when there was one.
+    invited first or only, when there was one; and the Don't invite list (`excluded`, the names as written, and
+    `excluded_ids`, the interpreters picked for them), which every later broadcast of it reads.
   - `broadcasts.json`, `groups.json`: broadcasts waiting for their time (a broadcast for later, or everyone
     else's turn after a requested interpreter was invited first), and the MCHD batch's groups.
   - `watches.json`: the watched appointments (see Watches), with what happened to each; once an interpreter
     confirms, their name and email, and for a scheduling call the appointment's description (which carries the
     family's phone). Settled watches are dropped after two weeks.
   - `ohp-check\`: OHP check jobs and their workbooks, with member IDs and names, until deleted on that page.
+  - `walk-ins\`: the walk-in sheets being entered, each with its file and the patient's details, until its
+    appointment is finished; then only a line without the patient stays (see Walk-in forms).
   - `healthtrio-chrome\`: the browser profile of the HealthTrio window.
   - `dry-run.jsonl`: only in a dry run, what would have been sent to Boostlingo (see Working on the code).
+  - `fill-data\`: the past bookings `scripts/fill_model.py` fitted the unfilled-risk model on (the model itself is in
+    the repository). They hold event times, cancel reasons, labels, languages, accounts and cities, but no names,
+    contacts or notes, and stay on this computer.
 - **How it finds an appointment**: `POST /api/web/appointment/appointments {"search": <number>}`
   matches `accountUniqueId`, then `GET /api/web/appointment/appointment?q={"appointmentId": <id>}`
   returns the full record. The record leaves invited interpreters unnamed; their names are taken from
@@ -419,9 +490,6 @@ Boostlingo, shown, and not saved.
 ### Watches
 
 **Watches** in the header lists appointments being followed until something happens to them, so nobody has to keep
-  - `fill-data\`: the past bookings `scripts/fill_model.py` fitted the unfilled-risk model on (the model itself is in
-    the repository). They hold event times, cancel reasons, labels, languages, accounts and cities, but no names,
-    contacts or notes, and stay on this computer.
 looking: an **interpreter confirms** it (it is Scheduled, with a Confirmed interpreter), it is **still unfilled** a
 given number of hours before the start (24 by default), it is **canceled**, or **its status changes** from the one
 it had when the watch was added (any change: broadcast, confirmed, canceled). Any watch can also carry a **reminder**,
@@ -433,7 +501,13 @@ what to watch for, the reminder, and a note to yourself of a few lines on what y
 then, up to 1,000 characters; the details page's **Watch** button fills in the number), from the New appointment page right after a save (**Add to Watches** under
 the created numbers: what to watch for, the hours and the note, for every appointment that save created at once; in
 a dry run nothing was created, so there is nothing to find), and a scheduling call (see New appointment) is watched
-on its own once it is saved. While IRCO lookup runs, a timer reads every watched appointment in one request every 5 minutes
+on its own once it is saved. So is an **ODHS ODDS booking**, for its ODDS form, which you email the interpreter: saving
+one from the New appointment page adds a reminder (the New appointment page says so before saving, and the save's
+result line says when) for 9:00 AM Pacific on the last weekday before the booking's day (the Friday for a Monday;
+at once when that has passed). When it comes up it names the interpreter who confirmed, reads their email from their
+profile and drafts the email ("ODDS form for appointment …", "Attached is the ODDS form for this appointment.";
+attach the form in the mail window). Nobody confirmed yet: it says so, and **Edit or remind me later** puts it off. A
+canceled booking ends it. While IRCO lookup runs, a timer reads every watched appointment in one request every 5 minutes
 (`IRCO_TOOLS_WATCH_MINUTES`; 0 turns it off; `POST /api/web/appointment/appointments {"appointmentIds": [...]}`),
 and **Check now** does the same at once (`POST /watches/check`). It only reads: nothing is written to Boostlingo
 by a watch; the status names come from Boostlingo's dictionaries (`GET /api/web/dictionary/dictionaries` and `appointment-dictionaries`, cached). When the
@@ -525,8 +599,14 @@ member IDs and names. Needs `openpyxl` (in requirements.txt).
    connects to that window only after you've signed in. Each lookup is then a few plain page requests
    made from inside the HealthTrio tab: its own Eligibility search, by Medicaid ID as of the visit date,
    else by last name and birth date, then the chosen plan's detail page. That takes about 2 s. A dental
-   clinic needs a dental plan. When HealthTrio's session ends, sign in again in the same window. Edge
-   can't be used: IRCO's Edge policy (RemoteDebuggingAllowed = 0) forbids it.
+   clinic needs a dental plan. A search by last name and birth date finds everyone who shares them, such
+   as siblings born the same day, so the patient's first name says whose plan is opened. When HealthTrio
+   found someone, but nobody of that first name (or two people it fits), the row is held and nothing is
+   taken from the answer, neither the name nor the member ID: write the first name as HealthTrio has it if
+   it is the same person, or choose the account under "Book on". A middle name left out on one side, and
+   spacing or capitals, do not count as a difference; one different letter does. An answer found by
+   Medicaid ID is not doubted. When HealthTrio's session ends, sign in again in the same window, or
+   close it and open a new one: the app connects to whichever is open. Edge can't be used: IRCO's Edge policy (RemoteDebuggingAllowed = 0) forbids it.
 3. **Create the ready ones.** Rows with an active plan go on CareOregon Networks (CareOregon Priority,
    or Medical (non-certified) for the languages the old script listed); the rest go on Multco Health
    Division (Multco Priority), billed to the clinic's cost code. Each row goes through New appointment's
@@ -552,6 +632,105 @@ patient details.
 Nothing else about appointments is stored: the rows live in the page. HealthTrio's cookies stay in that
 Chrome window's profile, as in any browser. Needs `playwright` (in requirements), which connects to the
 installed Chrome, with no browser download.
+
+### Walk-in forms
+
+`/walkin` (under Batch) is for the sheets clinics send for visits an interpreter worked without a booking
+(`localapp/pages/walkin.py`, `localapp/walkin.py`, `localapp/appointments/walkins.py`,
+`localapp/static/js/pages/walkin.js`, `localapp/static/js/combo.js`). Each sheet becomes one appointment in Boostlingo, entered afterwards.
+
+1. **Add the sheets**: photos (JPEG, PNG) or PDFs, several at once, with the button or by dropping the files on
+   the page. A PDF of several pages becomes one sheet per page. Nothing reads them: this page shows the sheet
+   beside its boxes and you enter what it says. Only files dragged in from outside the page are added; dragging
+   the sheet's picture, a link or text within the page adds nothing.
+
+   **The sheet** stays beside the boxes (above them in a narrow window) and moves like a map
+   (`localapp/static/js/sheetview.js`): the wheel zooms where the pointer is, dragging moves it, a double click
+   zooms in and back. **+**, **−**, **Width**, **Whole** and **Turn** do the same, as do `+` `-` `0` `W` `R` and
+   the arrow keys while the sheet has the focus. Moving it does not take the cursor out of the box you are typing
+   in. With **Follow the boxes** ticked, the sheet goes back to where you last had it for the box the cursor
+   enters, on this sheet or an earlier one, so after the first sheet each line comes up as you tab to its box.
+2. **Fill the boxes**, which follow the sheet's own lines from top to bottom. Most are lists to pick from, as
+   on New appointment: click a box (or tab into it) and pick, or type a few letters to narrow the list; the
+   first entry that starts with them is marked, and Enter or Tab takes it.
+   - **Interpreter**: Boostlingo's interpreters, those it lists for the sheet's language first. One taken from
+     the list is that very person, also among namesakes.
+   - **Language**: the most booked first, then every language Boostlingo has, under IRCO's own name where it has
+     one (Boostlingo's entry is shown beneath where the name differs). Beside each is how many interpreters
+     worked in that entry over the last year (from `localapp/languages.json`, as on Intake). Boostlingo lists
+     some languages twice: the number tells the entry in use from its namesake, and entries nobody worked in
+     come last when you type. A language taken from the list is booked as exactly that entry, and the line
+     under the box names it; a language typed or read from the sheet is booked as the rules read its name.
+   - **Date** and **Date of birth**: date pickers.
+   - **Arrived at** and **Ended at**: every minute of the day, from 7:00 AM; type `43` to see 4:30 to 4:39 PM,
+     `432` for 4:32 PM. "Ended at" opens just after the arrival. These two say how long the visit was: the
+     sheet's Duration and Total time Onsite lines have no box, and a sheet without an end time waits for one.
+   - **Location**: the clinics, found by name, address or code.
+   - **Provider**: typed, when the sheet names one (a sticker's "Pr", or written by hand). It may stay empty.
+
+   A list box also takes what is typed without a pick (`1632`, a clinic's address as the sheet gives it, a
+   name as written): it is read as before and shown back under the box. A name that fits several
+   interpreters, or an address two clinics share, is asked about below. The clinic is not asked about when
+   the box says which of the two it was: "Dental", "Medical" or "Primary Care" with the address
+   (`600 NE 8th St (Dental)`), or a floor the clinic is known by (`600 NE 8th St, 2nd Floor`). What will be
+   created then says which clinic was taken and why. A name typed as `Last, First` in the
+   last-name box is split. The names, MRN and Medicaid ID are typed.
+3. **Coverage** is looked up in HealthTrio as of the day of the visit, by the Medicaid ID or by last name and
+   birth date, as soon as those boxes are in and HealthTrio is signed in (or with **Check coverage**). The
+   clinic says which plan is asked for, as in the MCHD batch: the dental plan at a dental clinic, the medical
+   one anywhere else. So nothing is looked up until the clinic is settled, a change of clinic looks it up
+   again, and the answer names the plan it asked for. An
+   active CareOregon plan books the visit on **CareOregon Networks**, none on **Multco Health Division**. You
+   can also choose the account yourself, and look the names up swapped. As in the MCHD batch, the first name
+   says which of several people with that last name and birth date is meant: a sibling HealthTrio also found
+   is named beside the answer, and an answer under another first name holds the sheet ("Someone else?") until
+   the First name box has HealthTrio's spelling or you choose the account.
+4. **What is booked** (the rules are in `localapp/walkin.py`):
+   - the start is when the interpreter arrived, with no 15 minutes before it; a visit of 1 hr 15 min or less is
+     booked for 1 hr 15 min, a longer one to the end the sheet gives;
+   - CareOregon Networks is never CareOregon Priority: it is Medical. Multco Health Division is Multco
+     Priority with the interpreter priority Special and your initials, except for simultaneous work and for
+     Tigrinya, Chin, Haitian Creole, Zomi, Akateco and Chuukese, which are Medical with the priority Regular;
+   - the subject is `<cost code> | <clinic> | Walk-in`; nobody is invited and auto-broadcasting is off;
+   - the description is one line: `Provider: <name>` as the Provider box has it, or `Provider: Not listed`.
+5. **A sheet is held back**, and not created, while something stands in the way: no coverage answer, a
+   requester who did not sign (a signature beside the clinic's stamp counts), a missing start or end time, a
+   clinic or interpreter that is not settled, a booked time that is not over yet.
+   If the patient already has a booking that day, it is shown and you say whether this is a second visit.
+6. **Create the ready ones** shows what would be written; **Yes** then does five steps for each sheet and
+   reads the appointment back after every one:
+   1. create it (the same request New appointment sends); Boostlingo must file it as Archived;
+   2. put the sheet's interpreter on it, only if Boostlingo lists them for that appointment;
+   3. mark it Completed;
+   4. upload the sheet to its Signature section as `CON_12.15.2026_16.30&<number>.pdf` (`MCHD_` on Multco):
+      the day and the start of the visit, then the appointment's number;
+   5. add the **Verified Signature** tag, beside any tags it has.
+
+   A step that does not read back stops that sheet and says why. **Continue** starts again at that step and
+   never creates a second appointment: the new appointment is found by the number Boostlingo answered with,
+   and a create that may or may not have arrived is not repeated until you have looked in Boostlingo. An
+   interpreter who is not listed under Medical stops the sheet with the type to change it to (Medical
+   (non-certified)); change it in Boostlingo, then Continue.
+
+
+Boostlingo endpoints: `POST appointment/appointment-edit` (create), `POST appointment/action` with action 2
+(the interpreter) and 38 (Completed), `POST appointment/file` (the sheet, file type 2), `POST appointment/tags`;
+reads of `appointment/appointment`, `appointment/interpreters`, `appointment/files/<id>`, `appointment/tags`
+and the day's appointment list.
+
+**Kept on this computer**: `%USERPROFILE%\.irco-tools\walk-ins\` holds each sheet being entered (its file,
+a picture of it, its boxes, HealthTrio's answer and where its steps got to) until its appointment is finished.
+Then the sheet's folder is deleted, with the file and the patient's details, and one line stays in
+`walk-ins\done.jsonl`: the appointment's number, the day, the account, the file's name and when. Each line
+can be deleted from the page. The created appointment is also listed on Saved, like any other.
+
+The browser remembers, for this page only, where the sheet was shown for each box (a position and a zoom,
+nothing of the sheet itself), which open sheets were turned, and whether Follow the boxes is on.
+
+`walk-ins\created.jsonl` gets a line the moment a sheet's appointment has its number (the sheet's id, the
+appointment's id and number, the time; no patient). It is only ever added to, which Windows allows even while
+it refuses to replace a file that is open elsewhere. So a sheet whose own file could not be saved at that moment
+still counts as created: it is not offered for Create again, and Continue picks it up from that line.
 
 ## Working on the code
 

@@ -3,15 +3,27 @@ object per line. The caller names the file each time and holds the lock that gua
 """
 
 import json
+import time
 from pathlib import Path
+
+REPLACE_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8)   # seconds between tries when Windows won't let a file be replaced yet
 
 
 def write_text(path: Path, text: str) -> None:
-    """Replace the file in one step, so nothing ever reads half of it. The folder is made if it isn't there."""
+    """Replace the file in one step, so nothing ever reads half of it. The folder is made if it isn't there.
+    Windows refuses to replace a file while anything has it open (another read, a virus scan): that passes in a
+    moment, so the replace is tried again a few times before the error is let through."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
+    for wait in (*REPLACE_WAITS, None):
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
 def write_json(path: Path, value) -> None:

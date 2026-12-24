@@ -42,6 +42,22 @@ def name_tokens(name) -> list[str]:
     return [t for t in re.split(r"[^a-z0-9]+", plain.lower()) if t]
 
 
+def first_name_fit(a, b) -> int:
+    """How well two first names fit one person. 2: the same letters, however they are spaced, capitalized or
+    accented ("Ana Maria", "ANAMARIA"). 1: the same first word, with what follows left out on one side or only an
+    initial there ("Ana Maria", "ANA M", "Ana"). 0: anything else. A single letter's difference is another name:
+    siblings born on one day are often named a letter apart."""
+    x, y = name_tokens(a), name_tokens(b)
+    if not x or not y:
+        return 0
+    if "".join(x) == "".join(y):
+        return 2
+
+    def fits(s: str, t: str) -> bool:
+        return s == t or (len(s) == 1 and t.startswith(s)) or (len(t) == 1 and s.startswith(t))
+    return 1 if x[0] == y[0] and all(fits(s, t) for s, t in zip(x[1:], y[1:])) else 0
+
+
 def address_tokens(value: str) -> list[str]:
     """The words of an address for comparing two of them: lower case, "Street" and "St" alike, no "USA"."""
     tokens = re.split(r"[\s,.#/()-]+", (value or "").lower())

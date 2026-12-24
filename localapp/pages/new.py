@@ -7,13 +7,15 @@ from werkzeug.datastructures import MultiDict
 
 from appointments.duplicates import find_duplicates
 from appointments.view import name_of, names
-from appointments.requesters import past_phones
+from appointments.requesters import past_interpreters, past_phones
 from appointments.watches import DEFAULT_UNFILLED_HOURS, KINDS as WATCH_KINDS
-from appointments.writes import save_all
+from appointments.writes import preview_broadcast, save_all
 from boostlingo import BoostlingoError
+import careoregon
 from careoregon import careoregon_coverage
 from core.audit import log_lookup
 from core.text import split_unit
+import healthtrio
 import intake
 import interpreter_names
 import newform
@@ -107,6 +109,25 @@ def new_appointment_paste():
     return redirect(url_for("new.page") + "?" + urlencode(query, doseq=True), code=303)
 
 
+@bp.post("/new/coverage", endpoint="coverage")
+def new_coverage():
+    """A CareOregon client's coverage on a day, for `intake.py --coverage` (the intake skill): read from the
+    HealthTrio window you are signed in to, like the paste box's check. It never opens the window or signs in.
+    The client's details come in the JSON body, never in the address."""
+    data = request.get_json(silent=True) or {}
+    try:
+        cov = careoregon.coverage_on(str(data.get("member") or ""), str(data.get("last") or ""), str(data.get("dob") or ""),
+                                     str(data.get("date") or ""), bool(data.get("dental")))
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc), "code": "details"}, 400
+    except healthtrio.NotSignedIn as exc:
+        return {"ok": False, "error": str(exc), "code": "sign_in"}, 409
+    except Exception as exc:  # noqa: BLE001  (HealthTrio's page changed, the window went away)
+        log_lookup("skill:careoregon", f"{type(exc).__name__}")
+        return {"ok": False, "error": f"HealthTrio lookup failed: {exc}", "code": "healthtrio"}, 502
+    return {"ok": True, "coverage": cov}
+
+
 @bp.post("/new/save", endpoint="save")
 def new_appointment_save():
     """Create the form's appointment(s) in Boostlingo. The page sends its own query string; the payloads
@@ -135,15 +156,41 @@ def new_appointment_save():
             return {"needs_ack": True, "duplicates": groups}
     return {"results": save_all(ctx["payloads"], labels, broadcast=bool(ctx.get("broadcast")), requested=ctx.get("requested") or "",
                                  broadcast_at=ctx.get("broadcast_at_utc"), mode=ctx.get("requested_choice") or "",
-                                 requested_ids=interpreter_names.ids_of(ctx.get("requested_ids")))}
+                                 requested_ids=interpreter_names.ids_of(ctx.get("requested_ids")), local_notes=ctx.get("local_notes") or "",
+                                 excluded=ctx.get("excluded") or "", excluded_ids=interpreter_names.ids_of(ctx.get("excluded_ids")))}
+
+
+@bp.get("/new/broadcast-preview.json", endpoint="broadcast_preview")
+def new_broadcast_preview_json():
+    """For the save step, before anything is created: about how many interpreters the broadcast would invite, as an
+    HTML fragment (appointments.writes.preview_broadcast; bookings of the same account, language, type and gender
+    preference share one line). Reads Boostlingo only; empty when the form doesn't broadcast."""
+    try:
+        ctx = newform.build(services.client, services.places, request.args)
+    except BoostlingoError as exc:
+        return {"error": str(exc)}, 502
+    if ctx["pick"] or not ctx.get("broadcast"):
+        return {"html": ""}
+    lines, seen = [], set()
+    for payload, label in zip(ctx["payloads"], ctx["payload_labels"]):
+        key = tuple(payload.get(k) for k in ("clientCompanyId", "languageToId", "translationTypeId", "genderPreferenceId"))
+        if key not in seen:
+            seen.add(key)
+            lines.append((label, preview_broadcast(payload, ctx.get("requested") or "", ctx.get("requested_mode") or "",
+                                                   interpreter_names.ids_of(ctx.get("requested_ids")), ctx.get("excluded") or "",
+                                                   interpreter_names.ids_of(ctx.get("excluded_ids")))))
+    return {"html": render_template("fragments/broadcast_preview.html", lines=lines)}
 
 
 @bp.get("/new/interpreters.json", endpoint="interpreters")
 def new_interpreters_json():
     """Who in Boostlingo the Requested interpreter box means: for each name in it, the closest active interpreters
-    (those listed for the booking's language first), one picked when that is clear, as a fragment to show under the
-    box, and the picked ids ("ids": "123,456") for the form. ids: the picks already on the form, which stay. Reads
-    Boostlingo's interpreter list, kept for a few hours; nothing is saved."""
+    (those who have worked for the requester, then those listed for the booking's language, first), one picked when
+    that is clear, as a fragment to show under the box, and the picked ids ("ids": "123,456") for the form. ids: the
+    picks already on the form, which stay. account and requester (the Requested interpreter box sends them; Don't
+    invite doesn't): an "Ana" that fits several is settled by who has worked for this requester before
+    (appointments.requesters.past_interpreters). Reads Boostlingo's interpreter list, kept for a few hours, and the
+    requester's appointments; nothing is saved."""
     requested = request.args.get("requested") or ""
     if not interpreter_names.split_names(requested):
         return {"html": "", "ids": ""}
@@ -154,8 +201,13 @@ def new_interpreters_json():
         language_name = name_of(names(services.client.dictionaries(), "languages"), language).split(" - ")[0] if language else ""
     except BoostlingoError as exc:
         return {"error": f"Couldn't read Boostlingo's interpreters: {exc}"}, 502
+    account_id, requester_id = newform.to_int(request.args.get("account")), newform.to_int(request.args.get("requester"))
+    try:
+        worked = past_interpreters(account_id, requester_id) if account_id and requester_id else {}
+    except BoostlingoError:
+        worked = {}   # a hint only: the names are matched without it
     kept = set(interpreter_names.ids_of(request.args.get("ids")))
-    matches = interpreter_names.match(requested, people, speaks)
+    matches = interpreter_names.match(requested, people, speaks, worked)
     for m in matches:   # a pick the scheduler made stays while the name does
         m["chosen"] = next((o["id"] for o in m["options"] if o["id"] in kept), m["picked"])
     return {"html": render_template("_requested_picks.html", matches=matches, language=language_name),

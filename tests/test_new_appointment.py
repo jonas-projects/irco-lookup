@@ -472,6 +472,62 @@ def test_saving_passes_the_choice_and_the_name_to_the_broadcast(web, boostlingo)
     assert entry["requested"] == "Sam Sample" and entry["requested_mode"] == "only"
 
 
+def test_dont_invite_comes_from_the_request_and_is_kept_with_the_saved_booking(web, boostlingo):
+    from urllib.parse import urlencode
+    from appointments.saved import saved_entries
+    query = dict(paste_and_read(web, {**REQUESTS["onsite_single"], "excluded_interpreters": ["Sam Sample", "Rheti Example"]})["query"])
+    assert query["excluded"] == "Sam Sample, Rheti Example"
+    page = web.get("/new", query_string=query).get_data(as_text=True)
+    assert 'name="excluded" id="excluded" value="Sam Sample, Rheti Example"' in page and 'id="excluded_picks"' in page
+    state = web.get("/new.json", query_string={**query, "broadcast": "1"}).get_json()
+    assert dict(state["summary"])["After saving"].endswith("never to Sam Sample, Rheti Example")
+    boostlingo.answer("GET", "/api/web/appointment/interpreters", {"items": [
+        {"id": 11, "requiredName": "Sam Sample", "blacklisted": False, "whitelisted": False, "unavailable": False},
+        {"id": 12, "requiredName": "Alex Example", "blacklisted": False, "whitelisted": False, "unavailable": False}]})
+    boostlingo.answer("GET", "/api/web/appointment/appointment", lambda q, body: {
+        "id": q["appointmentId"], "accountUniqueId": 1000000000001, "appointmentStateId": 2, "appointmentStateName": "New",
+        "startTime": "2030-01-09T23:00:00Z", "timezone": "America/Los_Angeles", "languageToId": 37, "clientCompanyName": fakes.ACCOUNT_NAME, "interpreters": []})
+    answer = web.post("/new/save", json={"query": urlencode({**query, "broadcast": "1", "broadcast_when": "now"}), "acknowledge": True}).get_json()
+    sent = answer["results"][0]["broadcast"]
+    assert sent["ok"] and sent["left_out"] == ["Sam Sample"] and "not invited, as Don't invite says: Sam Sample" in sent["said"]
+    assert [p["actionInterpreterIds"] for path, p in boostlingo.writes if path == "/api/web/appointment/action"] == [[12]]
+    assert saved_entries()[0]["excluded"] == "Sam Sample, Rheti Example", "every later broadcast of it reads this"
+    assert "Don't invite: Sam Sample, Rheti Example" in web.get("/saved").get_data(as_text=True)
+
+
+def test_the_save_step_says_how_many_would_be_invited_before_anything_is_created(web, boostlingo):
+    query = {**dict(paste_and_read(web, REQUESTS["onsite_single"])["query"]), "broadcast": "1", "broadcast_when": "now"}
+    payload = json.loads(web.get("/new.json", query_string=query).get_json()["payload_json"])
+    payload = payload[0] if isinstance(payload, list) else payload
+    boostlingo.day = [fakes.list_row(800001, 1000000000001, "2029-12-01T17:00:00Z", "2029-12-01T18:00:00Z", companyId=payload["clientCompanyId"],
+                                     companyName=payload["clientCompanyName"], languageToId=payload["languageToId"], translationTypeId=payload["translationTypeId"])]
+    boostlingo.answer("GET", "/api/web/appointment/interpreters", {"items": [
+        {"id": 11, "requiredName": "Sam Sample", "blacklisted": False, "whitelisted": False, "unavailable": False},
+        {"id": 12, "requiredName": "Alex Example", "blacklisted": True, "whitelisted": False, "unavailable": False}]})
+    boostlingo.answer("GET", "/api/web/appointment/appointment", {"id": 800001, "interpreters": [{"id": 13, "name": "Pat Example"}]})
+    page = web.get("/new", query_string=query).get_data(as_text=True)
+    assert 'id="save_bc_preview"' in page and 'data-broadcast-preview="/new/broadcast-preview.json"' in page
+    html = web.get("/new/broadcast-preview.json", query_string=query, headers={"Sec-Fetch-Site": "same-origin"}).get_json()["html"]
+    assert "Broadcast: About 2 interpreters (1 banned left out), going by 1000000000001" in html
+    assert boostlingo.writes == [], "nothing is created to count them"
+    off = web.get("/new/broadcast-preview.json", query_string={**query, "broadcast": "0"}, headers={"Sec-Fetch-Site": "same-origin"}).get_json()
+    assert off == {"html": ""}
+
+
+def test_saving_flags_a_booking_only_the_placeholder_is_eligible_for(web, boostlingo):
+    from urllib.parse import urlencode
+    boostlingo.answer("GET", "/api/web/appointment/interpreters", {"items": [
+        {"id": 19, "requiredName": "On-demand Interpreter Reservations", "blacklisted": False, "whitelisted": False, "unavailable": False}]})
+    boostlingo.answer("GET", "/api/web/appointment/appointment", lambda q, body: {
+        "id": q["appointmentId"], "accountUniqueId": 1000000000001, "appointmentStateId": 2, "appointmentStateName": "New",
+        "startTime": "2030-01-09T23:00:00Z", "timezone": "America/Los_Angeles", "languageToId": 37, "clientCompanyName": fakes.ACCOUNT_NAME, "interpreters": []})
+    query = {**dict(paste_and_read(web, REQUESTS["onsite_single"])["query"]), "broadcast": "1", "broadcast_when": "now"}
+    result, = web.post("/new/save", json={"query": urlencode(query), "acknowledge": True}).get_json()["results"]
+    assert result["ok"] and not result["broadcast"]["ok"] and result["broadcast"]["only_placeholder"] == ["On-demand Interpreter Reservations"]
+    assert "Nobody is eligible but On-demand Interpreter Reservations" in result["broadcast"]["said"]
+    assert [path for path, _ in boostlingo.writes] == [boostlingo.SAVE_PATH], "created, and nobody invited"
+
+
 # --- Broadcast after creating is ticked to start with, and set for later in the evening and at night ------
 
 TICKED = 'name="broadcast" value="1" id="broadcast" checked'
@@ -620,6 +676,49 @@ def test_the_consumer_can_be_contacted_unless_the_box_is_unticked(web):
     assert 'id="c_can_contact" value="1" checked' in page
     unticked = json.loads(web.get("/new.json", query_string={**query, "c_can_contact": "0"}).get_json()["payload_json"])
     assert (unticked[0] if isinstance(unticked, list) else unticked)["consumer"]["canContact"] is False
+
+
+def test_the_pm_notes_raise_no_warnings(web):
+    """Interpreters never see the PM notes: a drive time ("leave at 5:00 AM") or a link written there is no warning.
+    The same text in the description is."""
+    query = dict(paste_and_read(web, REQUESTS["onsite_single"])["query"])
+    text = "Leave at 5:00 AM. Directions: https://maps.example.org/dir/1"
+    in_notes = web.get("/new.json", query_string={**query, "notes": text}).get_json()["warnings"]
+    assert not any("The text mentions" in w or "meeting link in it" in w for w in in_notes), in_notes
+    in_description = web.get("/new.json", query_string={**query, "description": query["description"] + "\n" + text}).get_json()["warnings"]
+    assert any("The text mentions 5:00 AM" in w for w in in_description) and any("meeting link in it" in w for w in in_description)
+
+
+def test_a_requests_notes_go_to_local_notes_and_never_to_boostlingo(web):
+    """The request's notes (travel, billing) fill Local notes, which the page shows and the payload leaves out;
+    Notes for PM stays empty until the scheduler types in it."""
+    read = paste_and_read(web, REQUESTS["onsite_new_address"])
+    query = dict(read["query"])
+    assert query["local_notes"] == REQUESTS["onsite_new_address"]["notes"] and "notes" not in query
+    assert read["payloads"][0]["notes"] is None
+    assert REQUESTS["onsite_new_address"]["notes"] not in json.dumps(read["payloads"])
+    page = web.get("/new", query_string=query).get_data(as_text=True)
+    assert f'id="local_notes" placeholder="Local notes" aria-describedby="local_notes_hint">{REQUESTS["onsite_new_address"]["notes"]}</textarea>' in page
+    typed = json.loads(web.get("/new.json", query_string={**query, "notes": "Typed by hand."}).get_json()["payload_json"])
+    assert (typed[0] if isinstance(typed, list) else typed)["notes"] == "Typed by hand."
+
+
+def test_local_notes_are_kept_with_the_saved_booking_and_shown_on_saved(web, boostlingo):
+    """Saving keeps the Local notes in saved.jsonl, never in what is sent, and the Saved page shows them."""
+    from urllib.parse import urlencode
+    from appointments.saved import saved_entries
+    notes = "Travel (made up): 28 min x 2\nDirections: https://maps.example.org/dir/1"
+    query = {**dict(paste_and_read(web, REQUESTS["onsite_single"])["query"]), "local_notes": notes, "broadcast": "0"}
+    answer = web.post("/new/save", json={"query": urlencode(query), "acknowledge": True}).get_json()
+    assert all(r["ok"] for r in answer["results"]), answer
+    assert notes not in json.dumps(boostlingo.writes) and "made up" not in json.dumps(boostlingo.writes)
+    assert saved_entries()[0]["local_notes"] == notes
+    page = web.get("/saved").get_data(as_text=True)
+    assert "<summary>Local notes</summary>" in page and "Travel (made up): 28 min x 2" in page
+    # nothing typed: no key in the record
+    web.post("/new/save", json={"query": urlencode({**query, "local_notes": ""}), "acknowledge": True})
+    assert "local_notes" not in saved_entries()[0]
+
 
 def test_the_reminder_rule_leaves_other_appointments_alone():
     """Only an in-person subject loses the tag; "No Reminder Call Needed" is never touched."""

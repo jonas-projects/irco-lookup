@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from core.text import first_name_fit
+
 MCHD_ACCOUNT = 3344     # Multco Health Division
 COA_ACCOUNT = 34673     # CareOregon Networks
 TZ = ZoneInfo("America/Los_Angeles")
@@ -33,6 +35,7 @@ FIRST_START, LAST_START = (6, 45), (18, 45)   # interpreter start times the clin
 SERVICE_COA = 530          # CareOregon Priority
 SERVICE_MCHD = 552         # Multco Priority
 SERVICE_PLAIN = 25         # Medical (non-certified)
+SERVICE_MEDICAL = 2        # Medical: for an interpreter with a medical qualification (walk-in forms use it)
 ONSITE_CONSECUTIVE, ONSITE_SIMULTANEOUS = 1, 4
 PRIORITY_REGULAR, PRIORITY_SPECIAL = 1, 4
 PERSON = 2                 # consumer type
@@ -295,6 +298,117 @@ def coverage_kind(row: dict, clinic: Clinic | None) -> str:
     return "COA"
 
 
+# What a booking for one of the county's patients needs whichever page plans it (the batch below, and walk-in forms).
+
+def name_doubt(cov: dict, first: str) -> str:
+    """Whether HealthTrio's answer may be about someone else than the patient, by the first name: "other" (it found
+    someone, but nobody of this first name), "unclear" (the first name fits more than one person it found), or "".
+    Only an answer found by last name and birth date is doubted. That search finds everyone who shares the two,
+    and siblings born on one day share both; a member ID names one person. The names are compared each time a
+    booking is planned (core.text.first_name_fit), so correcting the first name settles it without a new lookup."""
+    cov = cov or {}
+    if not str(cov.get("how") or "").startswith("last name") or not clean(first) or not cov.get("first"):
+        return ""
+    fit = first_name_fit(first, cov["first"])
+    if not fit:
+        return "other"
+    return "unclear" if fit == 1 and any(first_name_fit(first, o.get("first", "")) for o in cov.get("others") or []) else ""
+
+
+def doubt_said(cov: dict, first: str) -> str:
+    """name_doubt in words, without what to do about it ("" when there is none)."""
+    doubt = name_doubt(cov, first)
+    found = clean(f"{cov.get('first', '')} {cov.get('last', '')}") if doubt else ""
+    if doubt == "other":
+        return f"HealthTrio found {found} by the last name and birth date, not {clean(first)}"
+    if doubt == "unclear":
+        twins = [clean(f"{o.get('first', '')} {o.get('last', '')}") for o in cov.get("others") or [] if first_name_fit(first, o.get("first", ""))]
+        return f"HealthTrio has more than one person {clean(first)} could be ({', '.join([found] + twins)})"
+    return ""
+
+
+def usable_coverage(row: dict, first: str) -> dict:
+    """HealthTrio's answer as a booking may take from it (the spelling of the name, the member ID, the plan): nothing
+    of it while it may be about someone else (name_doubt)."""
+    cov = row.get("coverage") or {}
+    return {} if name_doubt(cov, first) else cov
+
+
+def coverage_problems(kind: str, cov: dict, clinic: Clinic | None, dob: date | None, first: str = "", chosen: bool = False) -> list[str]:
+    """What to check by hand before booking on CareOregon Networks: whether HealthTrio found this patient or someone
+    else of the same last name and birth date (by `first`, the patient's first name), HealthTrio's birth date
+    against the one given, and a dental clinic against the plan. `chosen`: the scheduler picked the account, so an
+    answer about someone else is set aside, not asked about."""
+    problems = []
+    if kind == "COA":
+        doubt = name_doubt(cov, first)
+        if doubt and not chosen:
+            what = ("for the same person, write the first name as HealthTrio has it; for someone else, choose the account yourself"
+                    if doubt == "other" else "write the first name in full, as HealthTrio has it")
+            return [f"{doubt_said(cov, first)}: {what}"]
+        if doubt:
+            cov = {}
+        if cov.get("dob") and dob and cov["dob"] != f"{dob:%m/%d/%Y}":
+            problems.append(f"Birth date differs from CareOregon's ({cov['dob']}): check it's the same person")
+        if clinic and clinic.dental and "dental" not in (cov.get("plan", "") + cov.get("product", "")).lower():
+            problems.append("Dental clinic, but the CareOregon plan isn't dental")
+    return problems
+
+
+def consumer_names(kind: str, cov: dict, first: str, last: str) -> tuple[str, str]:
+    """The patient's (first, last) name as booked: on CareOregon Networks as HealthTrio spells it, when it gave one."""
+    return (cov.get("first") or first, cov.get("last") or last) if kind == "COA" else (first, last)
+
+
+def account_query(kind: str, clinic: Clinic, cov: dict, first: str, last: str, dob: date | None, medicaid: str, mrn: str,
+                  csn: str = "") -> tuple[dict, list[str]]:
+    """The part of a booking's New appointment query that depends on the account, and its problems: CareOregon
+    Networks' own questions (first and last as consumer_names gives them), or Multco Health Division's with the
+    clinic's requester. Option names ("Dental") are turned into ids by resolve_ids."""
+    if kind == "COA":
+        return {
+            f"cf_{COA_FIELDS['department']}": clinic.department, f"cf_{COA_FIELDS['requester_phone']}": clinic.phone,
+            f"cf_{COA_FIELDS['first']}": first, f"cf_{COA_FIELDS['last']}": last,
+            f"cf_{COA_FIELDS['ohp']}": cov.get("member_id") or medicaid, f"cf_{COA_FIELDS['plan']}": cov.get("plan", ""),
+            f"cf_{COA_FIELDS['dob']}": cov.get("dob") or (f"{dob:%m/%d/%Y}" if dob else ""),
+            f"cf_{COA_FIELDS['type_of_care']}": "Dental" if clinic.dental else "Physical",
+            f"cf_{COA_FIELDS['care_setting']}": "Office Outpatient",
+        }, []
+    problems = [] if clinic.requester else [f"Multco Health Division has no requester for {clinic.code}: pick one in the form"]
+    return {
+        "requester": clinic.requester or "",
+        f"cf_{MCHD_FIELDS['csn']}": re.sub(r"\D", "", csn or "") or "N/A",
+        f"cf_{MCHD_FIELDS['mrn']}": mrn, f"cf_{MCHD_FIELDS['cost_code']}": clinic.cost_code,
+        f"cf_{MCHD_FIELDS['apt_type']}": "Dental" if clinic.dental else "Medical",
+    }, problems
+
+
+_clinic_places: dict[str, str] = {}
+
+
+def clinic_place(address: str) -> str:
+    """The address search's key for a clinic's address (looked up once, then remembered while running)."""
+    import services
+    from places import PlacesError
+    if address and address not in _clinic_places:
+        try:
+            hits = services.places.suggest(address, limit=1)
+        except PlacesError:
+            hits = []
+        _clinic_places[address] = hits[0]["key"] if hits else ""
+    return _clinic_places.get(address, "")
+
+
+def form_options(account_id: int) -> dict[int, dict[str, int]]:
+    """The account's multiple-choice questions: field id -> option name -> option id."""
+    import newform
+    import services
+    from core.text import text
+    return {f["fieldId"]: {text(o.get("name") or o.get("value")): o["id"] for o in f.get("options") or [] if o.get("id") is not None}
+            for f in services.client.account_form(account_id).get("fields") or []
+            if f.get("fieldFormatTypeId") == newform.CUSTOM_FORMAT and f.get("options")}
+
+
 def plan_booking(row: dict, initials: str, today: date | None = None) -> dict:
     """What to book for one report row: times, account, fields, problems, and the New appointment
     form's query for it. Boostlingo ids that need a lookup (language, place, option ids) are filled
@@ -317,7 +431,7 @@ def plan_booking(row: dict, initials: str, today: date | None = None) -> dict:
         gender, gender_note = gender_wanted(row.get("comments", ""), row.get("notes", ""), row.get("language", ""))
     requested = clean(row.get("requested"))
     kind = coverage_kind(row, clinic)
-    cov = row.get("coverage") or {}
+    cov = usable_coverage(row, first)       # nothing is taken from an answer that may be about someone else
 
     problems: list[str] = []
     if not clinic:
@@ -356,11 +470,7 @@ def plan_booking(row: dict, initials: str, today: date | None = None) -> dict:
             problems.append(f"The scan wasn't sure of {f.replace('_', ' ')}: check it against the report")
     if not kind:
         problems.append("Coverage not checked in HealthTrio yet")
-    if kind == "COA":
-        if cov.get("dob") and dob and cov["dob"] != f"{dob:%m/%d/%Y}":
-            problems.append(f"Birth date differs from CareOregon's ({cov['dob']}): check it's the same person")
-        if clinic and clinic.dental and "dental" not in (cov.get("plan", "") + cov.get("product", "")).lower():
-            problems.append("Dental clinic, but the CareOregon plan isn't dental")
+    problems += coverage_problems(kind, row.get("coverage") or {}, clinic, dob, first, chosen=row.get("coverage_override") in ("COA", "MCHD"))
     sign = language == "American Sign Language"
     next_day = bool(day and day == today + timedelta(days=1))
 
@@ -374,7 +484,7 @@ def plan_booking(row: dict, initials: str, today: date | None = None) -> dict:
             f"Requesting {requested}" if requested else ""] if t]
         subject = " | ".join([f"{clinic.cost_code} | {clinic.name}"] + tail)
 
-    name_first, name_last = (cov.get("first") or first, cov.get("last") or last) if kind == "COA" else (first, last)
+    name_first, name_last = consumer_names(kind, cov, first, last)
     # The description is shared outside the team, so it names nobody: the patient's name, birth date and MRN go in the
     # form's Consumer only, and the family's number appears as a bare "Family Contact:" line for the reminder call.
     description = "\n".join(l for l in [f"Provider: {provider}" if provider else "", f"Family Contact: {phone}" if phone else ""] if l)
@@ -398,24 +508,9 @@ def plan_booking(row: dict, initials: str, today: date | None = None) -> dict:
             "c_dob": dob.isoformat() if dob else "", "c_mrn": mrn,
             "broadcast": "" if sign else "1", "requested": requested,
         }
-        if kind == "COA":
-            query.update({
-                f"cf_{COA_FIELDS['department']}": clinic.department, f"cf_{COA_FIELDS['requester_phone']}": clinic.phone,
-                f"cf_{COA_FIELDS['first']}": name_first, f"cf_{COA_FIELDS['last']}": name_last,
-                f"cf_{COA_FIELDS['ohp']}": cov.get("member_id") or medicaid, f"cf_{COA_FIELDS['plan']}": cov.get("plan", ""),
-                f"cf_{COA_FIELDS['dob']}": cov.get("dob") or (f"{dob:%m/%d/%Y}" if dob else ""),
-                f"cf_{COA_FIELDS['type_of_care']}": "Dental" if clinic.dental else "Physical",   # option names; ids by resolve_ids
-                f"cf_{COA_FIELDS['care_setting']}": "Office Outpatient",
-            })
-        else:
-            if not clinic.requester:
-                problems.append(f"Multco Health Division has no requester for {clinic.code}: pick one in the form")
-            query.update({
-                "requester": clinic.requester or "",
-                f"cf_{MCHD_FIELDS['csn']}": re.sub(r"\D", "", row.get("csn") or "") or "N/A",
-                f"cf_{MCHD_FIELDS['mrn']}": mrn, f"cf_{MCHD_FIELDS['cost_code']}": clinic.cost_code,
-                f"cf_{MCHD_FIELDS['apt_type']}": "Dental" if clinic.dental else "Medical",
-            })
+        for_account, more = account_query(kind, clinic, cov, name_first, name_last, dob, medicaid, mrn, row.get("csn") or "")
+        query.update(for_account)
+        problems += more
 
     return {
         "clinic": clinic.code if clinic else "", "clinic_name": clinic.name if clinic else "",

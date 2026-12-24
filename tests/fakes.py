@@ -66,6 +66,7 @@ class FakeBoostlingo(Boostlingo):
         super().__init__("https://boostlingo.invalid", "", "", dry_run=False)
         self.asked: list[tuple[str, str, object, object]] = []    # every read: (method, path, q, body)
         self.writes: list[tuple[str, dict]] = []                  # every write: (path, payload)
+        self.uploads: list[dict] = []                             # every file sent with a write: path, name, size, type
         self.write_answers: list[tuple[int, object]] = []         # answers for the next writes, in order; then a success
         self.day: list[dict] = []                                 # the rows the appointment list answers with
         self._entries: list[dict] = copy.deepcopy(_recorded["entries"])
@@ -104,8 +105,10 @@ class FakeBoostlingo(Boostlingo):
         reply = hit["reply"](q, body) if callable(hit["reply"]) else hit["reply"]
         return copy.deepcopy(reply)
 
-    def _write(self, path: str, payload: dict) -> tuple[int, object]:
+    def _write(self, path: str, payload: dict, file=None) -> tuple[int, object]:
         self.writes.append((path, copy.deepcopy(payload)))
+        if file:
+            self.uploads.append({"path": path, "name": file[0], "size": len(file[1]), "type": file[2]})
         if self.write_answers:
             return self.write_answers.pop(0)
         if path == self.SAVE_PATH and not (payload or {}).get("id"):

@@ -78,7 +78,7 @@
 </section>
 {% endif %}
 {{ paste_box(false) }}
-<form method="get" class="nf" id="nf" data-fix-subject="{{ fix_subject }}" data-fix-description="{{ fix_description }}" action="{{ url_for('new.page') }}" data-json="{{ url_for('new.state') }}" data-places="{{ url_for('new.places') }}" data-save="{{ url_for('new.save') }}" data-duplicates="{{ url_for('new.duplicates') }}" data-requesters="{{ url_for('new.requesters') }}" data-requester-phones="{{ url_for('new.requester_phones') }}" data-interpreters="{{ url_for('new.interpreters') }}">
+<form method="get" class="nf" id="nf" data-fix-subject="{{ fix_subject }}" data-fix-description="{{ fix_description }}" action="{{ url_for('new.page') }}" data-json="{{ url_for('new.state') }}" data-places="{{ url_for('new.places') }}" data-save="{{ url_for('new.save') }}" data-duplicates="{{ url_for('new.duplicates') }}" data-requesters="{{ url_for('new.requesters') }}" data-requester-phones="{{ url_for('new.requester_phones') }}" data-interpreters="{{ url_for('new.interpreters') }}" data-broadcast-preview="{{ url_for('new.broadcast_preview') }}">
 <input type="hidden" name="account" value="{{ account.id }}">
 <div class="nf-layout">
 <div class="nf-form">
@@ -422,6 +422,8 @@
         {% if f.description %}<p class="hint">{{ f.description }}</p>{% endif %}
       {% endif %}
     {% endfor %}
+    <label for="local_notes">Local notes</label><textarea name="local_notes" id="local_notes" placeholder="Local notes" aria-describedby="local_notes_hint">{{ local_notes }}</textarea>
+    <p class="hint" id="local_notes_hint">For you only: never sent to Boostlingo. Kept with the booking on Saved. Intake's travel, coverage and billing notes go here; Notes for PM is only what you type into it.</p>
     <div class="nf-actions">
       <a class="btn ghost" href="{{ url_for('new.page', account=account.id) }}">Clear</a>
     </div>
@@ -454,6 +456,9 @@
           <label class="choice"><input type="radio" name="requested_mode" value="first" {{ 'checked' if requested_choice == 'first' }}> <span title="Everyone else waits {{ requested_rule }}.">First: everyone else <span id="requested_hours">{{ requested_hours }}</span> later</span></label>
           <label class="choice"><input type="radio" name="requested_mode" value="only" {{ 'checked' if requested_choice == 'only' }}> Only them</label>
         </div></div>
+      <div class="broadcast-who"><label for="excluded">Don't invite</label><input type="text" name="excluded" id="excluded" value="{{ excluded }}" placeholder="Full name(s), e.g. a conflict of interest"><span class="hint">Never invited to this booking: left out of its broadcast now and of every later one from here (scheduled, everyone else, Saved). Matched to Boostlingo's interpreters below; a close spelling is left out too.</span>
+        <input type="hidden" name="excluded_ids" id="excluded_ids" value="{{ excluded_ids }}">
+        <div class="picks" id="excluded_picks" role="status" aria-live="polite"></div></div>
       <div class="broadcast-when">
         <span class="when-label">When</span>
         <label class="choice"><input type="radio" name="broadcast_when" value="now" {{ 'checked' if broadcast_when != 'later' }}> Right after saving</label>
@@ -465,6 +470,7 @@
       <p class="hint" id="save_hint">{% if missing %}Fill in what's still needed first.{% else %}Creates the appointment{{ '' if payload_labels | length == 1 else 's' }} in Boostlingo after you confirm.{% endif %}</p>
       <div id="save_confirm" hidden>
         <p class="notice">This creates <strong id="save_count">{{ payload_labels | length }}</strong> appointment(s) in Boostlingo now<span id="save_bc" {{ '' if broadcast else 'hidden' }}>, then broadcasts each to <span id="save_bc_who" data-hours="{{ requested_hours }}" data-mode="{{ requested_mode }}" data-all="{{ broadcast_all }}">{% if requested and requested_mode == 'only' %}only {{ requested }}{% elif requested %}{{ requested }} first, and everyone else eligible {{ requested_hours }} later{% else %}{{ broadcast_all }}{% endif %}</span><span id="save_bc_when">{% if broadcast_when == 'later' %} at {{ broadcast_at | replace('T', ' ') }}{% endif %}</span></span>. Continue?</p>
+        <div id="save_bc_preview" aria-live="polite" hidden></div>
         <p class="notice" id="save_billing_note" hidden>This is a scheduling call: right after it is saved, the account's billing on it is set to 15 minutes (the interpreter's pay is set from its Details page once someone accepts).</p>
         <p class="notice dupes-note" id="save_dupes_note" hidden>Possible duplicates were found above. Check them first; saving creates another appointment alongside.</p>
         <p class="warn" id="save_short_note" {{ '' if warnings else 'hidden' }}>The warning above still stands (under 1 hour, a long Simultaneous without its second copy, or Number of interpreters not 1). This saves it as is.</p>

@@ -90,3 +90,68 @@ def test_the_family_can_be_contacted_on_the_number_the_report_lists(county, plac
     assert payload["clientCompanyId"] == account
     assert (payload["consumer"]["phone"], payload["consumer"]["canContact"]) == ("+15035550142", True)
     assert "Reminder Call Needed" in payload["subject"] and payload["description"] == "Family Contact: 503-555-0142"
+
+
+# --- HealthTrio found someone else of that last name and birth date -------------------------------------------
+# A search by last name and birth date finds siblings born the same day. The answer's first name is compared with
+# the row's each time the row is planned; a member ID names one person and is not doubted.
+
+BY_NAME = {**COVERED, "how": "last name and birth date"}
+
+
+def planned(coverage: dict, **cells) -> dict:
+    return mchd.plan_booking({**ROW, "coverage": coverage, **cells}, "XX", TODAY)
+
+
+def test_another_first_name_holds_the_row_and_nothing_is_taken_from_the_answer():
+    b = planned({**BY_NAME, "first": "Alexa", "member_id": "ZZ999Z9Z_XYZ"})
+    assert b["problems"] == ["HealthTrio found Alexa Example by the last name and birth date, not ALEX: for the same person, write the first "
+                             "name as HealthTrio has it; for someone else, choose the account yourself"]
+    assert (b["query"]["c_first"], b["query"]["c_last"]) == ("ALEX", "EXAMPLE")
+    assert "ZZ999Z9Z_XYZ" not in b["query"].values() and "Example Plan" not in b["query"].values()
+
+
+def test_the_same_person_under_another_spelling_is_settled_by_writing_the_name_as_healthtrio_has_it():
+    b = planned({**BY_NAME, "first": "Alexa", "member_id": "ZZ999Z9Z_XYZ"}, patient="EXAMPLE, ALEXA")      # no new lookup needed
+    assert b["problems"] == [] and b["query"]["c_first"] == "Alexa" and "ZZ999Z9Z_XYZ" in b["query"].values()
+
+
+@pytest.mark.parametrize("coverage, cells", [
+    (BY_NAME, {}),                                                              # the same first name
+    (BY_NAME, {"patient": "EXAMPLE, ALEX JAMIE"}),                              # Epic adds the middle name
+    ({**BY_NAME, "first": "Alex J"}, {"patient": "EXAMPLE, ALEX JAMIE"}),       # HealthTrio has only its initial
+    ({**COVERED, "first": "Alexa"}, {}),                                        # found by member ID: one person, whatever the spelling
+    ({**BY_NAME, "status": "expired", "first": "Alexa"}, {}),                   # no coverage: nothing of the answer is used anyway
+])
+def test_what_is_not_doubted(coverage, cells):
+    assert planned(coverage, **cells)["problems"] == []
+
+
+def test_the_scheduler_can_set_such_an_answer_aside_by_choosing_the_account():
+    other = {**BY_NAME, "first": "Alexa", "member_id": "ZZ999Z9Z_XYZ"}
+    multco = planned(other, coverage_override="MCHD")
+    assert multco["problems"] == [] and multco["query"]["account"] == mchd.MCHD_ACCOUNT
+    careoregon = planned(other, coverage_override="COA", medicaid="AB123C4D")
+    assert careoregon["problems"] == [] and careoregon["query"]["account"] == mchd.COA_ACCOUNT
+    assert careoregon["query"]["c_first"] == "ALEX" and "ZZ999Z9Z_XYZ" not in careoregon["query"].values()   # the row's own name and ID
+
+
+def test_a_first_name_that_fits_two_people_found_is_asked_about():
+    b = planned({**BY_NAME, "first": "Alex Jamie", "others": [{"first": "Alex Robin", "last": "Example"}]})
+    assert b["problems"] == ["HealthTrio has more than one person ALEX could be (Alex Jamie Example, Alex Robin Example): "
+                             "write the first name in full, as HealthTrio has it"]
+    assert planned({**BY_NAME, "first": "Alex", "others": [{"first": "Alexa", "last": "Example"}]})["problems"] == []    # letter for letter: taken
+
+
+def test_the_coverage_check_gives_healthtrio_the_first_name(web, county, monkeypatch):
+    import services
+    asked: list[tuple] = []
+
+    class Signed:
+        def lookup(self, member_id, asof, last_name="", dob=None, dental=False, first_name=""):
+            asked.append((last_name, first_name, dental))
+            return dict(NOT_COVERED)
+    monkeypatch.setattr(services, "healthtrio", Signed())
+    got = web.post("/mchd/coverage", json={"rows": [ROW]})
+    assert got.status_code == 200 and asked == [("EXAMPLE", "ALEX", False)]
+    assert got.get_json()["rows"][0]["booking"]["kind"] == "MCHD"

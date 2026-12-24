@@ -12,6 +12,7 @@ from core.ids import BROADCASTED, CONFIRM, DRAFT_APPROVAL, IN_PROGRESS, NEW, SCH
 from core.store import read_list, write_json
 from core.text import text
 from core.timefmt import parse_utc
+import interpreter_names
 import services
 import settings
 from settings import GROUP_FILE
@@ -125,7 +126,10 @@ def run_groups(now: datetime | None = None, only_id: str | None = None) -> None:
                     sent_at = parse_utc(queued.get("done_at")) or now   # the wait starts when it went out, however late
                     g["first_sent"] = sent_at.isoformat(timespec="seconds")
                     g["until"] = max(parse_utc(g["until"]) or now, sent_at + GROUP_LEAD_WAIT).isoformat(timespec="seconds")
-                if who:
+                if who and interpreter_names.is_placeholder(who["name"], who["id"]):   # never offered more without the scheduler's say
+                    g["interpreter"] = who
+                    _broadcast_rest(g, f"the first went to {who['name']}, a placeholder, so the rest went to everyone")
+                elif who:
                     g["interpreter"] = who
                     for m in g["rest"]:
                         status, body = services.client.broadcast(m["id"], [who["id"]])

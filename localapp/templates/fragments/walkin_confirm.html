@@ -1,0 +1,16 @@
+{#- The confirm step of Create: what each ready sheet would write to Boostlingo. Nothing has been sent. -#}
+<section class="confirm-panel" id="w-confirm-panel" aria-labelledby="w-confirm-title" tabindex="-1">
+  <h2 id="w-confirm-title">Create {{ count | plural("appointment") }} in Boostlingo, for {{ "a visit that has" if count == 1 else "visits that have" }} happened?</h2>
+  <p>This is what will be written:</p>
+  <ol class="write-list">
+    {% for name, sentence, b in lines %}
+    <li><strong>{{ name }}</strong>{{ sentence }}{% if b.same_day %}<br><span class="flag warn"><strong>Same day:</strong> this patient has {{ b.same_day | length | plural("other booking") }} that day; you chose to create this one as a second visit.</span>{% endif %}</li>
+    {% endfor %}
+  </ol>
+  {% if waiting %}<p class="muted small">Not created now: {% for w in waiting %}{{ w.name }} ({{ w.label }}){{ "; " if not loop.last }}{% endfor %}.</p>{% endif %}
+  <div class="actions">
+    <button type="button" class="btn" data-do="confirm-create">Yes, create {{ count }}</button>
+    <button type="button" class="btn ghost" data-do="back">Back</button>
+    <span class="small muted">Nothing has been sent yet.</span>
+  </div>
+</section>

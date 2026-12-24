@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% from "_ui.html" import page_header, fold, notice, empty %}
+{% block title %}Walk-in forms – IRCO lookup{% endblock %}
+{% block wrap %}wide{% endblock %}
+{% block header %}
+{% call page_header("Walk-in forms", "Sheets for visits that already happened. Enter what each sheet says, check coverage, then create. Nothing is sent to Boostlingo until you press Create and then Yes.") %}
+<label class="btn ghost small" for="w-files">Add sheets</label>
+{% endcall %}
+{% endblock %}
+{% block notice %}{% if error %}{{ notice(error, "bad") }}{% endif %}{% endblock %}
+{% block content %}
+<div id="w-page" class="stack drop-target" data-add="{{ url_for('walkin.add') }}" data-boxes="{{ url_for('walkin.boxes') }}" data-coverage="{{ url_for('walkin.coverage') }}"
+     data-create="{{ url_for('walkin.create') }}" data-continue="{{ url_for('walkin.carry_on') }}" data-delete="{{ url_for('walkin.delete') }}"
+     data-page="{{ url_for('walkin.page') }}" data-sheet="{{ s.id if s else '' }}">
+  <input type="file" id="w-files" accept="image/jpeg,image/png,application/pdf,.pdf" multiple hidden>
+  {% call fold("How this works") %}
+  <p>Each sheet becomes one appointment for a visit that has already happened. Coverage on the day of the visit decides the account: an active CareOregon plan books it on CareOregon Networks, none on Multco Health Division. A visit of 1 hr 15 min or less is booked for 1 hr 15 min from when the interpreter arrived; a longer one ends when the sheet says.</p>
+  <p>Creating does five things, one after the other, and checks each in Boostlingo before the next: create the appointment, put the interpreter on it, mark it Completed, upload the sheet as its signature, add the Verified Signature tag. If one does not take, that sheet stops there and says why; Continue picks it up at that step and never creates a second appointment.</p>
+  <p>What you enter is kept on this computer until the sheet is finished. Then the sheet's file and the patient's details are deleted here, and one line stays. Scheduler's initials: <strong>{{ initials }}</strong>.</p>
+  {% endcall %}
+  <p class="ts-status" id="w-status" role="status" aria-live="polite"></p>
+
+  <section class="card" id="w-queue" aria-label="Sheets">{% with current = s.id if s else '' %}{% include "fragments/walkin_queue.html" %}{% endwith %}</section>
+
+  {% if s %}
+  <div class="sheet-layout">
+    <form id="w-form" class="stack" autocomplete="off"{% if s.job and s.job.number %} data-locked="1"{% endif %}>
+      <section class="card pad">
+        <div class="card-head"><h2>What the sheet says <span class="muted small">{{ s.name }}</span></h2><p class="sub">In the sheet's own order. Pick from each list, or type a few letters to narrow it. Tab moves down the page.</p></div>
+        {% if readers %}
+        <div class="actions tight">
+          {% for r in readers %}<button type="button" class="btn ghost small" data-do="read" data-url="{{ url_for(r.endpoint) }}" title="{{ r.about }}">{{ r.label }}</button>{% endfor %}
+          <span class="hint">A box that was hard to read gets a yellow edge. Check every box against the sheet.</span>
+        </div>
+        {% endif %}
+        {#- How a box was understood, under it: only where that differs from what the box itself shows. -#}
+        {% macro understood(box, lead="Read as ") %}{% set said = b.read[box] if b else "" %}{% if said and said | lower != (form[box] or "") | trim | lower %}{{ lead }}{{ said }}{% endif %}{% endmacro %}
+        {% macro written(box) %}{% if form[box] and not dates[box] %}Written "{{ form[box] }}": pick the date{% endif %}{% endmacro %}
+        <div class="sheet-form">
+          <label for="w-interpreter">Interpreter</label>
+          <div class="line-boxes"><div class="field"><input type="text" id="w-interpreter" name="interpreter" value="{{ form.interpreter }}" data-list="w-interpreters" placeholder="Pick, or type part of the name"><p class="read-as" data-read="interpreter">{{ b.read.interpreter if b }}</p></div></div>
+
+          <label for="w-language">Language</label>
+          <div class="line-boxes"><div class="field"><input type="text" id="w-language" name="language" value="{{ form.language }}" data-list="w-languages" placeholder="Pick a language"><p class="read-as" data-read="language">{{ b.read.language if b }}</p></div></div>
+
+          <span class="line-name">Date and time</span>
+          <div class="line-boxes">
+            <div class="field date"><label for="w-date" class="small">Date</label><input type="date" id="w-date" name="date" value="{{ dates.date }}" max="{{ today }}"{% if form.date and not dates.date %} data-kept="{{ form.date }}"{% endif %}><p class="read-as" data-read="date">{{ (b.read.date if b) or written("date") }}</p></div>
+            <div class="field narrow"><label for="w-start" class="small">Arrived at</label><input type="text" id="w-start" name="start" value="{{ form.start }}" data-list="w-times" placeholder="Pick a time"><p class="read-as" data-read="start">{{ understood("start") }}</p></div>
+            <div class="field narrow"><label for="w-end" class="small">Ended at</label><input type="text" id="w-end" name="end" value="{{ form.end }}" data-list="w-times" placeholder="Pick a time"><p class="read-as" data-read="end">{{ understood("end") }}</p></div>
+          </div>
+
+          <label for="w-clinic">Location</label>
+          <div class="line-boxes"><div class="field"><input type="text" id="w-clinic" name="clinic" value="{{ form.clinic }}" data-list="w-clinics" placeholder="Pick the clinic, or type its name, address or code"><p class="read-as" data-read="clinic">{{ understood("clinic", "") }}</p></div></div>
+
+          <div class="rule"></div>
+
+          <span class="line-name">Consumer</span>
+          <div class="line-boxes">
+            <div class="field"><label for="w-last" class="small">Last name</label><input type="text" id="w-last" name="last" value="{{ form.last }}"></div>
+            <div class="field"><label for="w-first" class="small">First name</label><input type="text" id="w-first" name="first" value="{{ form.first }}"></div>
+            <div class="field"><p class="read-as">A sticker writes "Last, First": typed that way in the last-name box, it is split for you.</p></div>
+          </div>
+
+          <span class="line-name">Birth date, MRN</span>
+          <div class="line-boxes">
+            <div class="field date"><label for="w-dob" class="small">Date of birth</label><input type="date" id="w-dob" name="dob" value="{{ dates.dob }}" max="{{ today }}"{% if form.dob and not dates.dob %} data-kept="{{ form.dob }}"{% endif %}><p class="read-as" data-read="dob">{{ written("dob") }}</p></div>
+            <div class="field narrow"><label for="w-mrn" class="small">MRN</label><input type="text" id="w-mrn" name="mrn" value="{{ form.mrn }}" inputmode="numeric"></div>
+            <div class="field narrow"><label for="w-medicaid" class="small">Medicaid ID <span class="muted">if the sheet has it</span></label><input type="text" id="w-medicaid" name="medicaid" value="{{ form.medicaid }}"></div>
+          </div>
+
+          <label for="w-provider">Provider</label>
+          <div class="line-boxes"><div class="field"><input type="text" id="w-provider" name="provider" value="{{ form.provider }}" placeholder="If the sheet names one"><p class="read-as">For the description: "Provider: …", or "Provider: Not listed" when this is left empty.</p></div></div>
+
+          <div class="rule"></div>
+
+          <span class="line-name">Signatures</span>
+          <div class="line-boxes">
+            <div class="field">
+              <label class="tick"><input type="checkbox" name="signed"{{ ' checked' if form.signed }}> The requester signed it</label>
+              <p class="read-as">A signature beside the clinic's stamp counts. A sheet that is not signed is not created.</p>
+              <label class="tick"><input type="checkbox" name="simultaneous"{{ ' checked' if form.simultaneous }}> Simultaneous interpreting</label>
+            </div>
+          </div>
+        </div>
+        {#- What the boxes offer (static/js/combo.js shows each list under its box). -#}
+        <datalist id="w-interpreters">{% include "fragments/walkin_interpreters.html" %}</datalist>
+        <datalist id="w-languages">{% for l in languages %}<option value="{{ l.name }}" data-id="{{ l.id }}" data-find="{{ l.find }}"{% if l.interpreters is not none %} data-side="{{ l.interpreters | plural('interpreter') }}" data-weight="{{ l.interpreters }}"{% endif %}{% if l.note %} data-note="{{ l.note }}"{% endif %}{% if l.group %} data-group="{{ l.group }}"{% endif %}></option>{% endfor %}</datalist>
+        <datalist id="w-clinics">{% for c in clinics %}<option value="{{ c.name }}" data-find="{{ c.code }}|{{ c.address }}|{{ c.cost_code }}" data-note="{{ c.address }}"></option>{% endfor %}</datalist>
+        <datalist id="w-times">{% for clock, label, hour in times %}<option value="{{ label }}" data-find="{{ clock }}" data-group="{{ hour }}"></option>{% endfor %}</datalist>
+      </section>
+      <div id="w-plan">{% if b %}{% include "fragments/walkin_plan.html" %}{% endif %}</div>
+    </form>
+
+    <aside class="sheet-side" aria-label="The sheet">
+      <section class="card pad">
+        <div class="card-head">
+          <h2>The sheet</h2>
+          <div class="sheet-tools" role="toolbar" aria-label="The sheet's view">
+            <button type="button" class="btn quiet small" data-do="zoom-out" title="Zoom out (-)" aria-label="Zoom out">&minus;</button>
+            <span class="sheet-zoom" id="w-zoom" title="How far in, counted from fitting the width">100%</span>
+            <button type="button" class="btn quiet small" data-do="zoom-in" title="Zoom in (+)" aria-label="Zoom in">+</button>
+            <button type="button" class="btn quiet small" data-do="fit-width" title="Fit the sheet's width (W)">Width</button>
+            <button type="button" class="btn quiet small" data-do="fit-whole" title="Show the whole sheet (0)">Whole</button>
+            <button type="button" class="btn quiet small" data-do="turn" title="Turn it a quarter (R)">Turn</button>
+          </div>
+        </div>
+        <div class="sheet-view" id="w-picture" tabindex="0" aria-label="The sheet. Wheel to zoom, drag to move, double click to zoom in; with the keyboard, plus and minus, the arrow keys, 0, W and R.">
+          <img src="{{ url_for('walkin.picture', sheet_id=s.id) }}" alt="The sheet as it was added" draggable="false">
+        </div>
+        <div class="sheet-foot">
+          <label class="tick" title="When you go to a box, the sheet goes to where you had it the last time you were in that box, on this sheet or an earlier one."><input type="checkbox" id="w-follow" checked> Follow the boxes</label>
+          <span class="hint">Wheel to zoom, drag to move, double click to zoom in.</span>
+          <a class="btn quiet small" href="{{ url_for('walkin.picture', sheet_id=s.id) }}" target="_blank" rel="noopener">Open in its own window</a>
+        </div>
+      </section>
+    </aside>
+  </div>
+  {% else %}
+  <section class="card pad ts-drop" id="w-drop" tabindex="0" aria-label="Drop sheets here">
+    <div class="ts-drop-inner">
+      <p class="ts-drop-title">Drop the sheets here, or press Add sheets</p>
+      <p class="muted small">Photos (JPEG, PNG) or PDFs, several at once. A PDF of several pages becomes one sheet per page. They are kept on this computer until each is finished; nothing reads them.</p>
+    </div>
+  </section>
+  {% endif %}
+
+  <div id="w-confirm"></div>
+  <div id="w-results"></div>
+
+  <section class="card pad sheet-create">
+    <div><h2>Create in Boostlingo</h2><p class="muted small">Every sheet marked Ready. You are shown what will be written first.</p></div>
+    <div class="actions"><button type="button" class="btn" id="w-create" data-do="create">Create the ready ones</button></div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('static', filename='js/pages/walkin.js') }}"></script>{% endblock %}

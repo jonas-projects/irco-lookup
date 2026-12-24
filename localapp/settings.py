@@ -29,6 +29,7 @@ SAVED_FILE = HOME / "saved.jsonl"         # one line per appointment created in 
 BROADCAST_FILE = HOME / "broadcasts.json"  # broadcasts waiting for their time, and what became of them
 GROUP_FILE = HOME / "groups.json"         # MCHD batch groups being followed
 WATCH_FILE = HOME / "watches.json"        # appointments watched for an event (an interpreter confirms, ...), and what happened
+WALKIN_DIR = HOME / "walk-ins"            # walk-in sheets being entered: each one's file and boxes, until its appointment is finished
 DRY_RUN_FILE = HOME / "dry-run.jsonl"     # in a dry run: what would have been sent to Boostlingo
 OHP_FOLDER = HOME / "ohp-check"           # OHP check jobs and their workbooks
 HEALTHTRIO_PROFILE = HOME / "healthtrio-chrome"   # the HealthTrio window's browser profile

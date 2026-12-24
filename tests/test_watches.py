@@ -61,6 +61,53 @@ def test_a_saved_scheduling_call_is_watched_and_the_interpreter_who_confirms_get
     assert "Nothing needs you" in web.get("/watches").get_data(as_text=True)
 
 
+ODDS_ACCOUNT = "ODHS Developmental Disabilities (ODDS) (submit NTP)"
+
+
+@pytest.mark.parametrize("start, remind", [
+    ("2030-01-15T18:00:00Z", "2030-01-14T17:00:00Z"),   # a Tuesday: Monday 9:00 AM Pacific
+    ("2030-01-14T18:00:00Z", "2030-01-11T17:00:00Z"),   # a Monday: the Friday before
+])
+def test_the_odds_form_reminder_comes_the_business_day_before(start, remind):
+    from appointments.watches import odds_remind_at
+    from core.timefmt import parse_utc
+    assert odds_remind_at(parse_utc(start), now=datetime(2030, 1, 1, tzinfo=timezone.utc)) == remind
+    assert odds_remind_at(parse_utc(start), now=datetime(2030, 1, 15, 2, tzinfo=timezone.utc)) == "2030-01-15T02:00:00Z", "too late: at once"
+
+
+def test_saving_an_odds_booking_adds_the_form_to_watches_and_it_names_the_interpreter(app_module, web, boostlingo):
+    from appointments.watches import check_watches
+    from appointments.writes import save_all
+    payload = {"clientCompanyId": 4337, "clientCompanyName": ODDS_ACCOUNT, "startTime": "2030-01-14T18:00:00Z", "endTime": "2030-01-14T19:00:00Z",
+               "timezone": "America/Los_Angeles", "languageToId": 35, "subject": "In person for ODHS ODDS"}
+    result, = save_all([payload], ["Mon Jan 14"])
+    assert result["ok"] and "ODHS ODDS: on Watches from" in result["follow_up"]["said"]
+    watch, = watch_file()
+    assert (watch["kind"], watch["purpose"], watch["remind_at"]) == ("reminder", "odds_form", "2030-01-11T17:00:00Z")
+
+    check_watches(now=datetime(2030, 1, 10, tzinfo=timezone.utc))
+    assert watch_file()[0]["status"] == "watching", "not before the business day before"
+    boostlingo.day[-1].update(state=ids.SCHEDULED, interpreters=[dict(CONFIRMED)])
+    boostlingo.answer("GET", "/api/web/profile/profile-details/4242", {"requiredName": "Sam Sample", "email": "interpreter1@example.org"})
+    check_watches(now=datetime(2030, 1, 11, 17, 1, tzinfo=timezone.utc))
+    watch, = watch_file()
+    assert watch["status"] == "fired" and watch["event"]["text"].startswith("Email Sam Sample the ODDS form.")
+    page = web.get("/watches").get_data(as_text=True)
+    assert "ODDS form for appointment" in page and "attach the ODDS form" in page and "Hi Sam," in page and "interpreter1@example.org" in page
+    assert "pay to 15 min" not in page, "that is a scheduling call's"
+    assert boostlingo.writes == [(boostlingo.SAVE_PATH, payload)], "only the save itself"
+
+
+def test_an_odds_form_reminder_with_nobody_confirmed_or_canceled(app_module, web, boostlingo):
+    from appointments.watches import check_watches, odds_watch
+    open_one = odds_watch(row(boostlingo, 11, companyName=ODDS_ACCOUNT))
+    canceled = odds_watch(row(boostlingo, 12, companyName=ODDS_ACCOUNT, state=ids.CANCELED))
+    check_watches(now=datetime(2030, 1, 9, 18, tzinfo=timezone.utc))
+    status = {w["id"]: (w["status"], w["event"]["text"]) for w in watch_file()}
+    assert status[open_one["id"]][0] == "fired" and "nobody has confirmed yet" in status[open_one["id"]][1]
+    assert status[canceled["id"]] == ("ended", "Canceled, so no ODDS form to send.")
+
+
 def test_each_kind_fires_on_its_own_event_and_ends_otherwise(app_module, web, boostlingo):
     from appointments.watches import add_watch, check_watches
     unfilled = add_watch(row(boostlingo, 1, title="Unfilled one"), "unfilled", hours=24)

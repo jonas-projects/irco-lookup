@@ -1,22 +1,24 @@
 """Everything that writes an appointment to Boostlingo: creating, broadcasting (inviting interpreters) and editing.
 
-The three client calls that write (save_appointment, broadcast, update_appointment) are made from here, and from groups.py for a
-group's one-interpreter offer. Each goes through Boostlingo._write, which a dry run stops.
+The client calls that write (save_appointment, broadcast, update_appointment, update_invoice_rate, and for a visit entered
+afterwards complete, set_tags and upload_signature) are made from here, and from groups.py for a group's one-interpreter
+offer. Each goes through Boostlingo._write, which a dry run stops.
 """
 
 import json
 from datetime import datetime, timedelta, timezone
 
 from appointments.queue import schedule_broadcast
-from appointments.saved import record_saved
+from appointments.saved import record_saved, saved_entries
 from appointments.view import name_of, names
-from appointments.watches import add_watch
+from appointments.watches import add_watch, odds_watch
 from boostlingo import BoostlingoError
 from core.audit import log_lookup
-from core.ids import (GENDER_ONLY, GENDER_PREFERRED, NEEDS_ATTENTION, NOT_BROADCAST, RATE_FIXED, RATE_PER_HOUR, RATE_PER_MINUTE, ROUND_1_HR, ROUND_15_MIN,
-                      ROUND_30_MIN, SCHEDULED)
+from core.ids import (ARCHIVED, COMPLETED, CONFIRMED_ON_IT, GENDER_ONLY, GENDER_PREFERRED, NEEDS_ATTENTION, NOT_BROADCAST, RATE_FIXED, RATE_PER_HOUR,
+                      RATE_PER_MINUTE, ROUND_1_HR, ROUND_15_MIN, ROUND_30_MIN, SCHEDULED, SIGNATURE_FILE)
 from core.text import SCHEDULING_CALL_MINUTES, is_scheduling_call, name_tokens, plural, text
-from core.timefmt import fmt_time, parse_utc, zone
+from core.timefmt import DAY_TZ, fmt_time, parse_utc, zone
+import checks
 import interpreter_names
 import newform
 import services
@@ -93,25 +95,27 @@ def match_interpreters(items: list[dict], requested: str, ids=None) -> tuple[lis
     isn't on this appointment's eligible list is named as not matched. Without ids, by name: every word of the name is
     a word of theirs, or starts one ("Shayma" finds "Shayma Al-Rashid", "J. Lopez" finds "Jose Lopez"); a name that
     finds nobody that way gets the one interpreter whose name is clearly closest ("Shaima" finds "Shayma Example"),
-    as interpreter_names decides."""
+    as interpreter_names decides. A placeholder (interpreter_names.PLACEHOLDERS) is found only when a name is its own
+    in full, by id or by name."""
     if ids:
         wanted = set(interpreter_names.ids_of(ids))
-        found = [i for i in items if i.get("id") in wanted]
+        found = [i for i in items if i.get("id") in wanted and (not _placeholder(i) or _asked(requested, i))]
         missing = wanted - {i.get("id") for i in found}
-        known = {}
-        if missing:
+        known = {i["id"]: text(i.get("requiredName")) for i in items if i.get("id") in missing}   # a placeholder not asked for in full
+        if missing - set(known):
             try:
-                known = {p["id"]: p["name"] for p in services.client.interpreters()}
+                known = {**{p["id"]: p["name"] for p in services.client.interpreters()}, **known}
             except BoostlingoError:
                 pass
         return found, [known.get(m) or f"interpreter {m}" for m in sorted(missing)], []
     found, unmatched, guessed = [], [], []
     for name in interpreter_names.split_names(requested):
         want = name_tokens(name)
-        hits = [i for i in items if want and all(any(h == w or h.startswith(w) and len(w) >= 3 for h in name_tokens(i.get("requiredName"))) for w in want)]
+        pool = [i for i in items if not _placeholder(i) or _asked(name, i)]
+        hits = [i for i in pool if want and all(any(h == w or h.startswith(w) and len(w) >= 3 for h in name_tokens(i.get("requiredName"))) for w in want)]
         if not hits:
-            near, = interpreter_names.match(name, [{"id": i.get("id"), "name": text(i.get("requiredName"))} for i in items])
-            hits = [i for i in items if near["picked"] and i.get("id") == near["picked"]]
+            near, = interpreter_names.match(name, [{"id": i.get("id"), "name": text(i.get("requiredName"))} for i in pool])
+            hits = [i for i in pool if near["picked"] and i.get("id") == near["picked"]]
             guessed += [f"{name} → {text(i.get('requiredName'))}" for i in hits]
         if not hits:
             unmatched.append(name)
@@ -121,15 +125,67 @@ def match_interpreters(items: list[dict], requested: str, ids=None) -> tuple[lis
     return found, unmatched, guessed
 
 
-def _everyone(items: list[dict], skip: set | None = None) -> tuple[list[dict], list[dict], bool]:
-    """(chosen, banned, broadcast_only): everyone on the roster a broadcast goes to. Banned interpreters (blacklisted
-    for the account) are left out; when the account has broadcast-only rules (whitelisted interpreters), only those
-    are chosen, as the rule intends. skip: ids already invited."""
+def excluded_for(appointment_id) -> tuple[str, list[int]]:
+    """The interpreters never to invite to an appointment created from here ("Don't invite" on the New appointment
+    page): (the names as written, the Boostlingo ids picked for them), as kept with its record in saved.jsonl."""
+    entry = next((e for e in saved_entries() if str(e.get("id")) == str(appointment_id)), None) if appointment_id else None
+    return (text(entry.get("excluded")), interpreter_names.ids_of(entry.get("excluded_ids"))) if entry else ("", [])
+
+
+def _left_out(items: list[dict], excluded: str, excluded_ids) -> tuple[list[dict], list[str]]:
+    """(the roster without the interpreters not to invite, their names): those picked by id, and those the names find
+    as a requested name would (a close spelling included: better one too few invited than the wrong one)."""
+    if not excluded and not excluded_ids:
+        return items, []
+    ids = set(interpreter_names.ids_of(excluded_ids or []))
+    if excluded:
+        ids |= {i["id"] for i in match_interpreters(items, excluded)[0]}
+    out = [i for i in items if i.get("id") in ids]
+    return [i for i in items if i.get("id") not in ids], sorted(text(i.get("requiredName")) for i in out)
+
+
+def _resolve_excluded(appointment_id, excluded, excluded_ids) -> tuple[str, list[int]]:
+    """The given Don't invite list, or (None for both) the one saved with the appointment."""
+    if excluded is None and excluded_ids is None:
+        return excluded_for(appointment_id)
+    return text(excluded), interpreter_names.ids_of(excluded_ids or [])
+
+
+def _placeholder(i: dict) -> bool:
+    return interpreter_names.is_placeholder(i.get("requiredName"), i.get("id"))
+
+
+def _asked(requested: str, i: dict) -> bool:
+    """Whether the Requested interpreter entry (or one name of it) asks for this placeholder."""
+    return interpreter_names.asks_for(requested, i.get("requiredName"), i.get("id"))
+
+
+def _eligible(items: list[dict], skip: set | None = None) -> tuple[list[dict], list[dict], bool]:
+    """(eligible, banned, broadcast_only): banned interpreters (blacklisted for the account) left out; when the account
+    has broadcast-only rules (whitelisted interpreters), only those, as the rule intends. skip: ids already invited."""
     banned = [i for i in items if i.get("blacklisted")]
     allowed = [i for i in items if not i.get("blacklisted")]
     only = [i for i in allowed if i.get("whitelisted")]
-    chosen = [i for i in (only or allowed) if i.get("id") not in (skip or set())]
-    return chosen, banned, bool(only)
+    return [i for i in (only or allowed) if i.get("id") not in (skip or set())], banned, bool(only)
+
+
+def _everyone(items: list[dict], skip: set | None = None) -> tuple[list[dict], list[dict], bool]:
+    """(chosen, banned, broadcast_only): everyone on the roster a broadcast goes to (_eligible), placeholders
+    (interpreter_names.PLACEHOLDERS) left out: they are invited only when requested by name."""
+    eligible, banned, broadcast_only = _eligible(items, skip)
+    return [i for i in eligible if not _placeholder(i)], banned, broadcast_only
+
+
+def held_back(items: list[dict], skip: set | None = None) -> list[str]:
+    """The names of the placeholders a broadcast to everyone eligible leaves out."""
+    return sorted({text(i.get("requiredName")) or interpreter_names.PLACEHOLDERS[0] for i in _eligible(items, skip)[0] if _placeholder(i)})
+
+
+def only_placeholder(held: list[str], others: bool = False) -> str:
+    """The sentence for a broadcast that found nobody eligible but a placeholder."""
+    return (f"Nobody {'else ' if others else ''}is eligible but {' and '.join(held)}, a placeholder that is never broadcast to without your say, "
+            f"so nobody {'else ' if others else ''}was invited. If this is one of its special cases, invite it in Boostlingo "
+            "(or name it in Requested interpreter when saving); otherwise check the booking's language and type.")
 
 
 def _gender_split(items: list[dict], gender: str) -> tuple[list[dict], list[dict], list[dict]] | None:
@@ -203,6 +259,8 @@ def broadcast_words(res: dict) -> str:
             notes.append("banned for this account, invited because requested: " + ", ".join(res["banned_invited"]))
         if res.get("banned_refused"):
             notes.append("banned for this account, and Boostlingo would not invite: " + ", ".join(res["banned_refused"]))
+        if res.get("left_out"):
+            notes.append("not invited, as Don't invite says: " + ", ".join(res["left_out"]))
         return said + (f" ({'; '.join(notes)})" if notes else "") + "." + later
     extra = []
     if res.get("banned"):
@@ -213,6 +271,8 @@ def broadcast_words(res: dict) -> str:
         extra.append(f"{res['conflicts']} with a conflict at that time")
     if res.get("other_gender"):
         extra.append(f"{res['other_gender']} of the other gender left out, as it is {res['gender_only']} only")
+    if res.get("left_out"):
+        extra.append("not invited, as Don't invite says: " + " and ".join(res["left_out"]))
     if res.get("gender_note"):
         extra.append(res["gender_note"])
     extras = f" ({'; '.join(extra) if res.get('gender_note') else ', '.join(extra)})" if extra else ""
@@ -222,7 +282,8 @@ def broadcast_words(res: dict) -> str:
     return f"Broadcast to {who}{plural(res.get('sent', 0), 'interpreter')}" + extras + "." + later
 
 
-def send_broadcast(appointment_id: int, requested: str = "", mode: str = "", label: str = "", requested_ids=None) -> dict:
+def send_broadcast(appointment_id: int, requested: str = "", mode: str = "", label: str = "", requested_ids=None,
+                   excluded: str | None = None, excluded_ids=None) -> dict:
     """Invite interpreters to an appointment. Returns what happened, for the page ("said" is the sentence).
 
     Nobody requested: everyone Boostlingo lists as eligible, except the banned ones (blacklisted for the account).
@@ -239,17 +300,24 @@ def send_broadcast(appointment_id: int, requested: str = "", mode: str = "", lab
       ""       the appointment's language decides (newform.requested_mode_for).
     A name nobody matches invites nobody now, so it can be sorted out in Boostlingo rather than broadcast to the
     wrong people; with "first" the others still follow at their time. requested_ids: the interpreters picked for those
-    names on the New appointment page, invited by id rather than by name (match_interpreters)."""
-    res = _broadcast(appointment_id, text(requested), mode, label, interpreter_names.ids_of(requested_ids or []))
+    names on the New appointment page, invited by id rather than by name (match_interpreters).
+
+    excluded, excluded_ids: the Don't invite list (names, picked ids), never invited in any step, requested or not;
+    both None (the usual) reads the one saved with the appointment (excluded_for)."""
+    excluded, excluded_ids = _resolve_excluded(appointment_id, excluded, excluded_ids)
+    res = _broadcast(appointment_id, text(requested), mode, label, interpreter_names.ids_of(requested_ids or []), excluded, excluded_ids)
     return {**res, "said": broadcast_words(res)}
 
 
-def _broadcast(appointment_id: int, requested: str, mode: str, label: str, requested_ids: list[int]) -> dict:
+def _broadcast(appointment_id: int, requested: str, mode: str, label: str, requested_ids: list[int], excluded: str = "",
+               excluded_ids=None) -> dict:
     try:
         roster = services.client.eligible_interpreters(appointment_id)
     except BoostlingoError as exc:
         return {"ok": False, "error": f"Couldn't read the eligible interpreters: {exc}"}
-    items = roster.get("items") or []
+    items, left_out = _left_out(roster.get("items") or [], excluded, excluded_ids)
+    if left_out:
+        log_lookup(f"broadcast:{appointment_id}", f"{len(left_out)} left out as Don't invite says")
     if not requested:
         try:
             a = services.client.appointment(int(appointment_id))
@@ -270,9 +338,13 @@ def _broadcast(appointment_id: int, requested: str, mode: str, label: str, reque
         result = {"sent": len(first), "banned": len(banned), "conflicts": sum(1 for i in first if i.get("unavailable")),
                   "broadcast_only": broadcast_only, "names": sorted(text(i.get("requiredName")) for i in first),
                   "other_gender": other_gender, "gender_only": GENDER_ONLY.get(a.get("genderPreferenceId"), ""), "gender_note": gender_note,
-                  **({"gender_first": preferred} if first is not chosen else {})}
+                  "left_out": left_out, **({"gender_first": preferred} if first is not chosen else {})}
         chosen = first
         if not chosen:
+            held = held_back(items)
+            if held and not other_gender:   # the placeholder is all there is: flagged, not broadcast to
+                log_lookup(f"broadcast:{appointment_id}", "only a placeholder eligible")
+                return {**result, "ok": False, "only_placeholder": held, "error": only_placeholder(held)}
             log_lookup(f"broadcast:{appointment_id}", "nobody eligible")
             return {**result, "ok": False, "error": "Boostlingo lists no eligible interpreter to broadcast to"
                     + (f" ({len(banned)} banned)" if banned else "") + "."}
@@ -286,7 +358,7 @@ def _broadcast(appointment_id: int, requested: str, mode: str, label: str, reque
         log_lookup(f"broadcast:{appointment_id}", f"sent to {len(chosen)}" + (f" {preferred}, first" if result.get("gender_first") else "")
                    + f"; {len(banned)} banned skipped" + (f"; {other_gender} of the other gender left out" if other_gender else ""))
         if result.get("gender_first"):
-            result["rest"] = _rest_after(appointment_id, a, f"{preferred.capitalize()} interpreters", label, {i["id"] for i in chosen})
+            result["rest"] = _rest_after(appointment_id, a, f"{preferred.capitalize()} interpreters", label, {i["id"] for i in chosen}, excluded, excluded_ids)
         return {**result, "ok": True}
 
     # A requested interpreter
@@ -304,7 +376,7 @@ def _broadcast(appointment_id: int, requested: str, mode: str, label: str, reque
     banned = [i for i in wanted if i.get("blacklisted")]
     result = {"sent": len(wanted), "banned": 0, "conflicts": sum(1 for i in wanted if i.get("unavailable")), "broadcast_only": False,
               "names": sorted(text(i.get("requiredName")) for i in wanted), "requested": requested, "mode": mode, "unmatched": unmatched,
-              "guessed": guessed,
+              "guessed": guessed, "left_out": left_out,
               "banned_invited": sorted(text(i.get("requiredName")) for i in banned)}
     if not wanted:
         log_lookup(f"broadcast:{appointment_id}", f"nobody eligible for requested {requested!r}")
@@ -312,7 +384,7 @@ def _broadcast(appointment_id: int, requested: str, mode: str, label: str, reque
         if mode == "only":
             return {**result, "ok": False, "error": error + "nobody was invited. Check the name, or broadcast from Boostlingo."}
         return {**result, "ok": False, "error": error + "nobody was invited yet. Check the name, or invite them in Boostlingo.",
-                "rest": _rest_after(appointment_id, a, requested, label, set())}
+                "rest": _rest_after(appointment_id, a, requested, label, set(), excluded, excluded_ids)}
     try:
         status, body = services.client.broadcast(appointment_id, [i["id"] for i in wanted])
         if status != 200 and banned and len(banned) < len(wanted):
@@ -333,48 +405,61 @@ def _broadcast(appointment_id: int, requested: str, mode: str, label: str, reque
     log_lookup(f"broadcast:{appointment_id}", f"sent {mode} to {len(wanted)}; requested {requested!r}"
                + (f"; {len(result['banned_invited'])} of them banned for the account" if result["banned_invited"] else ""))
     if mode == "first":
-        result["rest"] = _rest_after(appointment_id, a, requested, label, {i["id"] for i in wanted})
+        result["rest"] = _rest_after(appointment_id, a, requested, label, {i["id"] for i in wanted}, excluded, excluded_ids)
     return {**result, "ok": True}
 
 
-def _rest_after(appointment_id: int, a: dict, first: str, label: str, invited: set) -> dict:
+def _rest_after(appointment_id: int, a: dict, first: str, label: str, invited: set, excluded: str = "", excluded_ids=None) -> dict:
     """After a requested interpreter was invited first: queue everyone else for later, the further ahead the
     appointment the later, and not at night (newform.rest_due). An appointment that starts before then can't wait, so
-    the others are invited at once."""
+    the others are invited at once. A queued one reads the Don't invite list saved with the appointment when it goes."""
     start = parse_utc(a.get("startTime"))
     rest = newform.rest_due(start, datetime.now(timezone.utc), text(a.get("timezone")))
     hours, due = rest["hours"], rest["due"]
     if start and start <= due:
-        return {**send_rest(appointment_id, a, invited), "now": True, "hours": hours}
+        return {**send_rest(appointment_id, a, invited, excluded, excluded_ids or []), "now": True, "hours": hours}
     return {**schedule_broadcast(appointment_id, text(a.get("accountUniqueId")), label or _label_of(a), text(a.get("clientCompanyName")),
                                  due.strftime("%Y-%m-%dT%H:%M:%SZ"), kind="rest", first=first), "hours": hours, "morning": rest["morning"]}
 
 
-def still_to_invite(appointment: dict, roster: dict, invited: set | None = None) -> tuple[list[dict], list[dict], bool, int]:
+def still_to_invite(appointment: dict, roster: dict, invited: set | None = None, excluded: str | None = None,
+                    excluded_ids=None) -> tuple[list[dict], list[dict], bool, int]:
     """Who "everyone else eligible" is for an appointment: (chosen, banned, broadcast_only, other_gender). Everyone on its
     eligible roster that is not on the appointment already nor in `invited`, banned ones left out, a broadcast-only rule
-    kept, and the other gender left out when one is required. Reads nothing but interpreters' genders, when it must."""
+    kept, the Don't invite list left out (both None: the one saved with it), and the other gender left out when one is
+    required. Reads nothing but interpreters' genders, when it must."""
     already = {i.get("id") for i in appointment.get("interpreters") or [] if isinstance(i, dict)} | (invited or set())
-    chosen, banned, broadcast_only = _everyone(roster.get("items") or [], already)
+    excluded, excluded_ids = _resolve_excluded(appointment.get("id"), excluded, excluded_ids)
+    chosen, banned, broadcast_only = _everyone(_left_out(roster.get("items") or [], excluded, excluded_ids)[0], already)
     chosen, other_gender = _only_gender(chosen, appointment)
     return chosen, banned, broadcast_only, other_gender
 
 
-def send_rest(appointment_id: int, appointment: dict | None = None, invited: set | None = None) -> dict:
+def send_rest(appointment_id: int, appointment: dict | None = None, invited: set | None = None, excluded: str | None = None,
+              excluded_ids=None) -> dict:
     """The second step of "requested first": invite everyone eligible who has not been invited yet (banned ones left
-    out, a broadcast-only rule kept). appointment: its record, when the caller has just read it; invited: ids to
-    leave out besides the interpreters already on the appointment."""
+    out, a broadcast-only rule kept, the Don't invite list left out). appointment: its record, when the caller has just
+    read it; invited: ids to leave out besides the interpreters already on the appointment; excluded, excluded_ids:
+    as send_broadcast."""
+    excluded, excluded_ids = _resolve_excluded(appointment_id, excluded, excluded_ids)
     try:
         a = appointment if appointment is not None else services.client.appointment(int(appointment_id))
         roster = services.client.eligible_interpreters(appointment_id)
     except BoostlingoError as exc:
         res = {"ok": False, "rest_of": True, "error": f"Couldn't read the appointment or its eligible interpreters: {exc}"}
         return {**res, "said": broadcast_words(res)}
-    chosen, banned, broadcast_only, other_gender = still_to_invite(a, roster, invited)
+    chosen, banned, broadcast_only, other_gender = still_to_invite(a, roster, invited, excluded, excluded_ids)
+    left_out = _left_out(roster.get("items") or [], excluded, excluded_ids)[1]
     res = {"sent": len(chosen), "banned": len(banned), "conflicts": sum(1 for i in chosen if i.get("unavailable")), "broadcast_only": broadcast_only,
-           "names": sorted(text(i.get("requiredName")) for i in chosen), "rest_of": True,
+           "names": sorted(text(i.get("requiredName")) for i in chosen), "rest_of": True, "left_out": left_out,
            "other_gender": other_gender, "gender_only": GENDER_ONLY.get(a.get("genderPreferenceId"), "")}
     if not chosen:
+        already = {i.get("id") for i in a.get("interpreters") or [] if isinstance(i, dict)} | (invited or set())
+        held = held_back(roster.get("items") or [], already)
+        if held and not other_gender:
+            res.update(ok=False, only_placeholder=held, error=only_placeholder(held, others=True))
+            log_lookup(f"broadcast:{appointment_id}", "the rest: only a placeholder eligible")
+            return {**res, "said": broadcast_words(res)}
         res.update(ok=False, error="Nobody else is eligible for it: everyone Boostlingo lists has been invited already" + (f" ({len(banned)} banned)" if banned else "") + ".")
         log_lookup(f"broadcast:{appointment_id}", "the rest: nobody else eligible")
         return {**res, "said": broadcast_words(res)}
@@ -392,12 +477,114 @@ def send_rest(appointment_id: int, appointment: dict | None = None, invited: set
     return {**res, "said": broadcast_words(res)}
 
 
+# --- Before saving: who a broadcast would go to -------------------------------------------------------------------
+# Boostlingo lists who is eligible only for an appointment that exists (its own form shows nobody before saving). The
+# latest booking on the same account, in the same language and way (onsite, video, phone), stands in for it: its
+# eligible list leaves out whoever is on it already, so they are added back, as invited (not banned).
+
+SIMILAR_DAYS = 14   # the bookings looked at: this many days either side of today, so the interpreters are today's
+
+
+def similar_booking(payload: dict) -> tuple[dict | None, bool]:
+    """(a list row, whether it is on the payload's account): of the bookings within SIMILAR_DAYS of today in the
+    payload's language and translation type, the latest on its account, else the latest on any; else (None, False)."""
+    now = datetime.now(timezone.utc)
+    rows = [r for r in services.client.appointments_between((now - timedelta(days=SIMILAR_DAYS)).isoformat(), (now + timedelta(days=SIMILAR_DAYS)).isoformat())
+            if r.get("id") and r.get("languageToId") == payload.get("languageToId") and r.get("translationTypeId") == payload.get("translationTypeId")]
+    own = [r for r in rows if r.get("companyId") == payload.get("clientCompanyId")]
+    pick = own or rows
+    return (max(pick, key=lambda r: str(r.get("startTime") or "")) if pick else None), bool(own)
+
+
+def eligible_pool(appointment_id: int, own_account: bool = True) -> list[dict]:
+    """Everyone eligible for an existing appointment, those already on it included, as roster entries. own_account
+    False: it stands in for another account's booking, so its account's bans and broadcast-only rule are dropped."""
+    roster = services.client.eligible_interpreters(appointment_id)
+    items = list(roster.get("items") or [])
+    listed = {i.get("id") for i in items}
+    rule = bool(roster.get("whitelisted"))   # under a broadcast-only rule, those invited were its interpreters
+    on_it = services.client.appointment(int(appointment_id)).get("interpreters") or []
+    items += [{"id": i["id"], "requiredName": text(i.get("name")), "blacklisted": False, "whitelisted": rule, "unavailable": False}
+              for i in on_it if isinstance(i, dict) and i.get("id") and i["id"] not in listed]
+    return items if own_account else [{**i, "blacklisted": False, "whitelisted": False} for i in items]
+
+
+def preview_broadcast(payload: dict, requested: str = "", mode: str = "", requested_ids=None, excluded: str = "", excluded_ids=None) -> dict:
+    """How many interpreters a broadcast of this payload would invite, worked out like send_broadcast does, from a
+    similar booking's eligible list (similar_booking), the Don't invite list left out. Reads only. Returns {"ok",
+    "level": "" or "warn", "said", "now", "later", "basis": the booking's number or ""}."""
+    try:
+        row, own_account = similar_booking(payload)
+        items = eligible_pool(row["id"], own_account) if row else None
+    except BoostlingoError as exc:
+        return {"ok": False, "level": "warn", "said": f"Couldn't work out who it would go to: {exc}", "now": None, "later": None, "basis": ""}
+    if items is None:
+        try:
+            lang = name_of(names(services.client.dictionaries(), "languages"), payload.get("languageToId")).split(" - ")[0]
+            listed = [p for p in services.client.interpreters(payload.get("languageToId")) if not interpreter_names.is_placeholder(p["name"], p["id"])]
+        except BoostlingoError:
+            lang, listed = "", []
+        return {"ok": True, "level": "", "now": None, "later": None, "basis": "",
+                "said": ("Boostlingo lists who is eligible only once an appointment exists, and there is no booking in this language "
+                         "and type to go by. " + (f"{plural(len(listed), 'interpreter')} {'is' if len(listed) == 1 else 'are'} "
+                         f"listed for {lang}; it goes to those of them Boostlingo allows for this account and type." if listed else ""))}
+    items, left_out = _left_out(items, excluded, excluded_ids)
+    never = f"; never {' or '.join(left_out)}, as Don't invite says" if left_out else ""
+    basis = text(row.get("accountUniqueId"))
+    going_by = (f"going by {basis}, the latest booking on this account in this language and type" if own_account
+                else f"going by {basis}, the latest booking in this language and type, on another account: this account's banned "
+                     "interpreters and broadcast-only rule aren't known, so it may be fewer")
+    if requested:
+        wanted, unmatched, _ = match_interpreters(items, requested, interpreter_names.ids_of(requested_ids or []))
+        rest = []
+        if mode != "only":
+            rest, _, _ = _everyone(items, {i["id"] for i in wanted})
+            rest, _ = _only_gender(rest, payload)
+        who = ", ".join(sorted(text(i.get("requiredName")) for i in wanted))
+        if not wanted:
+            said = (f"{', '.join(unmatched) or requested} isn't on the eligible list ({going_by}), so nobody would be invited"
+                    + ("." if mode == "only" else f" at first; about {plural(len(rest), 'more interpreter')} later."))
+            return {"ok": True, "level": "warn", "said": said, "now": 0, "later": len(rest), "basis": basis}
+        said = f"{'Only ' if mode == 'only' else ''}{who}" + ("" if mode == "only" else f" first, then about {plural(len(rest), 'more interpreter')} later")
+        return {"ok": True, "level": "warn" if unmatched else "", "now": len(wanted), "later": len(rest), "basis": basis,
+                "said": said + (f"; not found: {', '.join(unmatched)}" if unmatched else "") + f"{never} ({going_by})."}
+    chosen, banned, broadcast_only = _everyone(items)
+    chosen, other_gender = _only_gender(chosen, payload)
+    held = held_back(items)
+    if not chosen:
+        said = (f"Nobody is eligible but {' and '.join(held)}, a placeholder that is never broadcast to without your say, so nobody would be invited"
+                if held and not other_gender else "Nobody would be invited: no interpreter is eligible")
+        return {"ok": True, "level": "warn", "said": f"{said}{never} ({going_by}).", "now": 0, "later": 0, "basis": basis}
+    preferred, first = GENDER_PREFERRED.get(payload.get("genderPreferenceId")), chosen
+    if preferred:
+        split = _gender_split(chosen, preferred)
+        if split and split[0] and len(split[0]) < len(chosen):
+            first = split[0]
+    extra = [f"{len(banned)} banned left out"] if banned else []
+    if broadcast_only:
+        extra.append("broadcast-only rule")
+    if other_gender:
+        extra.append(f"{other_gender} of the other gender left out")
+    if held:
+        extra.append(f"{' and '.join(held)} left out")
+    if left_out:
+        extra.append(f"never {' or '.join(left_out)}, as Don't invite says")
+    said = (f"About {plural(len(first), preferred + ' interpreter')} first, then {len(chosen) - len(first)} more later"
+            if first is not chosen else f"About {plural(len(chosen), 'interpreter')}")
+    return {"ok": True, "level": "", "now": len(first), "later": len(chosen) - len(first), "basis": basis,
+            "said": said + (f" ({', '.join(extra)})" if extra else "") + f", {going_by}."}
+
+
 def _saved_result(n: int, label: str, status: int, body, payload: dict | None = None, broadcast: bool = False, requested: str = "",
-                  broadcast_at: str | None = None, mode: str = "", requested_ids=None) -> dict:
+                  broadcast_at: str | None = None, mode: str = "", requested_ids=None, local_notes: str = "", excluded: str = "",
+                  excluded_ids=None) -> dict:
     """What one save attempt came to, for the page. With broadcast, the new appointment is also
-    broadcast to its eligible interpreters, and the result says to how many. requested, mode, requested_ids: see
-    send_broadcast."""
+    broadcast to its eligible interpreters, and the result says to how many. requested, mode, requested_ids, excluded,
+    excluded_ids: see send_broadcast; the Don't invite list is kept with the saved record, so every later broadcast of it
+    leaves them out too. local_notes: the form's Local notes, kept in the saved record only (never sent)."""
     ids = interpreter_names.ids_of(requested_ids or []) if requested else []
+    excluded = text(excluded).strip()
+    not_ids = interpreter_names.ids_of(excluded_ids or []) if excluded else []
     if status == 200:
         shape = sorted(body.keys())[:12] if isinstance(body, dict) else type(body).__name__
         saved_id = _id_in(body)
@@ -435,8 +622,8 @@ def _saved_result(n: int, label: str, status: int, body, payload: dict | None = 
                 rest = newform.rest_due(parse_utc(p.get("startTime")), parse_utc(broadcast_at), text(p.get("timezone")))
                 sent.update(rest_hours=rest["hours"], rest_morning=rest["morning"], **({"gender_first": preferred} if preferred else {}))
             sent["said"] = broadcast_words(sent)
-        elif broadcast:
-            sent = send_broadcast(saved_id, requested, mode, label, ids)
+        elif broadcast:   # the saved record isn't written yet: the Don't invite list goes along by hand
+            sent = send_broadcast(saved_id, requested, mode, label, ids, excluded, not_ids)
         billing = None
         if is_scheduling_call(p.get("subject")):   # billed and paid for 15 minutes: the account's side now, the interpreter's once someone accepts
             if not saved_id:
@@ -450,27 +637,42 @@ def _saved_result(n: int, label: str, status: int, body, payload: dict | None = 
                            "startTime": p.get("startTime"), "endTime": p.get("endTime"), "timezone": p.get("timezone")},
                           "confirmed", purpose="scheduling_call")
                 billing["said"] += " Watched until an interpreter confirms (see Watches)."
+        follow_up = None
+        if checks.is_odds_account(p.get("clientCompanyName")):   # the ODDS form goes to the interpreter the business day before
+            if not saved_id:
+                follow_up = {"ok": False, "said": "ODHS ODDS: Boostlingo didn't say which id it got, so no ODDS form reminder was added; add one on Watches."}
+            elif int(saved_id) < 0:
+                follow_up = {"ok": True, "said": "ODHS ODDS: an ODDS form reminder would be added on Watches (dry run: not added)."}
+            else:
+                w = odds_watch({"id": saved_id, "accountUniqueId": number, "subject": p.get("subject"), "clientCompanyName": p.get("clientCompanyName"),
+                                "startTime": p.get("startTime"), "endTime": p.get("endTime"), "timezone": p.get("timezone")})
+                at = parse_utc(w.get("remind_at"))
+                follow_up = {"ok": True, "said": "ODHS ODDS: on Watches " + (f"from {fmt_time(at, DAY_TZ)}" if at else "the business day before")
+                                                 + ", to email the ODDS form to the interpreter who confirmed."}
         record_saved({"saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "id": saved_id, "number": number,
                       "account": text(p.get("clientCompanyName")), "start": p.get("startTime"), "end": p.get("endTime"),
                       "timezone": p.get("timezone"), "subject": text(p.get("subject")), "language": language,
                       "boostlingo_url": url,
+                      **({"local_notes": local_notes.strip()} if local_notes.strip() else {}),
                       **({"requested": requested, "requested_mode": mode} if requested else {}),
                       **({"requested_ids": interpreter_names.ids_text(ids)} if ids else {}),
+                      **({"excluded": excluded, **({"excluded_ids": interpreter_names.ids_text(not_ids)} if not_ids else {})} if excluded else {}),
                       **({"broadcast": sent.get("sent", 0) if sent.get("ok") and not sent.get("scheduled") else 0, "broadcast_error": sent.get("error", ""),
                           **({"broadcast_scheduled": sent["due_iso"]} if sent.get("scheduled") else {})} if sent else {})})
         return {"n": n, "label": label, "ok": True, "id": saved_id, "number": number, "date": date, "boostlingo_url": url,
                 "note": "" if number else "Created, but Boostlingo didn't say which number it got; find it in Day view.",
-                **({"broadcast": sent} if sent else {}), **({"billing": billing} if billing else {})}
+                **({"broadcast": sent} if sent else {}), **({"billing": billing} if billing else {}), **({"follow_up": follow_up} if follow_up else {})}
     detail = refusal_text(body)
     log_lookup(f"save:{n}", f"HTTP {status} {detail[:120]} payload={json.dumps(payload or {}, ensure_ascii=False)}")
     return {"n": n, "label": label, "ok": False, "status": status, "error": f"Boostlingo answered HTTP {status}. {detail}".strip()}
 
 
 def save_all(payloads: list[dict], labels: list[str], broadcast: bool = False, requested: str = "", broadcast_at: str | None = None,
-             mode: str = "", requested_ids=None) -> list[dict]:
+             mode: str = "", requested_ids=None, local_notes: str = "", excluded: str = "", excluded_ids=None) -> list[dict]:
     """Create each appointment and, with broadcast, invite interpreters to it (now, or queued for broadcast_at).
     requested: the interpreter(s) asked for by name; mode: "first", "only" or "" for the language's usual; requested_ids:
-    the Boostlingo interpreters picked for those names (send_broadcast)."""
+    the Boostlingo interpreters picked for those names (send_broadcast); local_notes: kept with each saved record;
+    excluded, excluded_ids: the Don't invite list, left out of the broadcast and kept with each saved record."""
     results = []
     for n, (payload, label) in enumerate(zip(payloads, labels), start=1):
         try:
@@ -478,7 +680,8 @@ def save_all(payloads: list[dict], labels: list[str], broadcast: bool = False, r
         except BoostlingoError as exc:
             results.append({"n": n, "label": label, "ok": False, "error": str(exc)})
             continue
-        results.append(_saved_result(n, label, status, body, payload, broadcast, requested, broadcast_at, mode, requested_ids))
+        results.append(_saved_result(n, label, status, body, payload, broadcast, requested, broadcast_at, mode, requested_ids, local_notes,
+                                     excluded, excluded_ids))
     return results
 
 
@@ -673,3 +876,214 @@ def broadcast_if_new(appointment_id: int, where: str, requested: str = "", mode:
         return {"ok": False, "already": True, "state": state_name, "invited": 0, "error": "That appointment has already started. Nothing was sent."}, 200
     res = send_broadcast(int(appointment_id), requested, mode, requested_ids=requested_ids if requested else None)
     return {**res, "state": state_name}, 200 if res.get("ok") else 502
+
+
+# --- A visit entered afterwards (walk-in forms) -------------------------------------------------------------
+# Five steps, each one write and then the read that shows Boostlingo took it: a step counts only when the appointment
+# reads back as it should. Each step first looks at what is already there, so doing one again changes nothing. The
+# order, and stopping at the first step that fails, is appointments/walkins.py's. Every answer is {"ok": True, "said"}
+# or {"ok": False, "error"}; "dry" marks a step of a dry run, where nothing was sent and nothing could be read back.
+
+def _made_up(appointment_id) -> bool:
+    """An appointment only a dry run made (an id below zero): Boostlingo knows nothing of it."""
+    return isinstance(appointment_id, int) and not isinstance(appointment_id, bool) and appointment_id < 0
+
+
+def _refused(status: int, body) -> dict:
+    return {"ok": False, "error": f"Boostlingo answered HTTP {status}. {refusal_text(body)}".strip()}
+
+
+def _on_it(record: dict) -> list[dict]:
+    return [i for i in record.get("interpreters") or [] if isinstance(i, dict) and i.get("id")]
+
+
+def _confirmed(i: dict) -> bool:
+    return isinstance(i.get("status"), dict) and i["status"].get("id") == CONFIRMED_ON_IT
+
+
+def filed_as_past(appointment_id: int) -> dict:
+    """Whether Boostlingo holds the appointment as Archived, which is how it files one created for a time gone by."""
+    if _made_up(appointment_id):
+        return {"ok": True, "dry": True, "said": "Would be filed as Archived (dry run: nothing to read)."}
+    try:
+        record = services.client.appointment(int(appointment_id))
+    except BoostlingoError as exc:
+        return {"ok": False, "error": f"Couldn't read it back from Boostlingo: {exc}"}
+    if record.get("appointmentStateId") == ARCHIVED:
+        return {"ok": True, "said": "Boostlingo filed it as Archived."}
+    return {"ok": False, "error": f"Boostlingo filed it as {text(record.get('appointmentStateName')) or 'something else'}, not Archived, so nothing "
+                                  "more was done to it. Look at it in Boostlingo."}
+
+
+def create_past(payload: dict, label: str = "") -> dict:
+    """Create the appointment for a visit that has happened (the same request New appointment sends) and find it by the
+    number Boostlingo answers with, never by time and account, which two walk-ins can share. It must read back as
+    Archived. The answer carries "id" and "number" as soon as they are known, also when a later check fails, and
+    "unsure" when the request may or may not have reached Boostlingo."""
+    try:
+        status, body = services.client.save_appointment(payload)
+    except BoostlingoError as exc:
+        return {"ok": False, "unsure": True, "error": f"{exc} It may or may not have been created: look for it in Boostlingo before trying again."}
+    if status != 200:
+        log_lookup("walk-in:create", f"HTTP {status} {refusal_text(body)[:120]}")
+        return _refused(status, body)
+    number = str(body.get("accountUniqueId") or "") if isinstance(body, dict) else ""
+    saved_id = _id_in(body)
+    start = parse_utc(payload.get("startTime"))
+    date = start.astimezone(zone(payload.get("timezone"))).strftime("%m/%d/%Y") if start else ""
+    if _made_up(saved_id):
+        return {"ok": True, "dry": True, "id": saved_id, "number": number, "date": date, "said": f"Would be created ({number}; dry run: not sent)."}
+    if not number:
+        return {"ok": False, "unsure": True, "error": "Boostlingo created it but didn't say which number it got. Find it in Boostlingo and finish it there."}
+    found = adopt(number)
+    if found.get("id"):
+        record_saved({"saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "id": found["id"], "number": number,
+                      "account": text(payload.get("clientCompanyName")), "start": payload.get("startTime"), "end": payload.get("endTime"),
+                      "timezone": payload.get("timezone"), "subject": text(payload.get("subject")), "language": "",
+                      "boostlingo_url": appointment_url(number)})
+    log_lookup(f"walk-in:{found.get('id') or '?'}", f"created {number}{'' if found.get('ok') else ': ' + found.get('error', '')[:80]}")
+    return {**found, "number": number, "date": date, "boostlingo_url": appointment_url(number),
+            **({"said": f"Created as {number}. {found['said']}"} if found.get("ok") else {})}
+
+
+def adopt(number: str) -> dict:
+    """Find an appointment by its number and check it is filed as Archived: after a create, and when a sheet's
+    appointment was created earlier (or by hand) and only its number is known."""
+    try:
+        record = services.client.find_appointment(str(number))
+    except BoostlingoError as exc:
+        return {"ok": False, "error": f"Created as {number}, but couldn't read it back from Boostlingo: {exc}"}
+    if not record or not record.get("id"):
+        return {"ok": False, "error": f"Boostlingo has no appointment {number} to read back."}
+    return {**filed_as_past(int(record["id"])), "id": int(record["id"])}
+
+
+def put_on(appointment_id: int, interpreter_id: int, name: str = "") -> dict:
+    """Put one interpreter on a past appointment: the request that offers a booking, which Boostlingo confirms at once
+    when the time has gone by. Only someone Boostlingo lists for the appointment as it stands (its language and service
+    type); "not_listed" says they are not. Nobody else is ever put on it. Read back: they are on it, Confirmed."""
+    who = name or "The interpreter"
+    if _made_up(appointment_id):
+        try:
+            services.client.broadcast(appointment_id, [int(interpreter_id)])
+        except BoostlingoError as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "dry": True, "said": f"{who} would be put on it (dry run: not sent, and the list they must be on was not read)."}
+    try:
+        record = services.client.appointment(int(appointment_id))
+        others = [i for i in _on_it(record) if i["id"] != int(interpreter_id)]
+        mine = next((i for i in _on_it(record) if i["id"] == int(interpreter_id)), None)
+        if others:
+            return {"ok": False, "error": f"Someone else is already on it ({plural(len(others), 'interpreter')}). Look at it in Boostlingo."}
+        if mine and _confirmed(mine):
+            return {"ok": True, "said": f"{who} is on it, Confirmed."}
+        if not mine:
+            roster = services.client.eligible_interpreters(int(appointment_id))
+            listed = next((i for i in roster["items"] if i.get("id") == int(interpreter_id)), None)
+            if not listed:
+                return {"ok": False, "not_listed": True, "error": f"{who} is not on Boostlingo's list for this appointment as it stands."}
+            if listed.get("blacklisted"):
+                return {"ok": False, "error": f"{who} is marked as not to be used for this account, so they were not put on it."}
+            status, body = services.client.broadcast(int(appointment_id), [int(interpreter_id)])
+            if status != 200:
+                return _refused(status, body)
+            mine = next((i for i in _on_it(services.client.appointment(int(appointment_id))) if i["id"] == int(interpreter_id)), None)
+    except BoostlingoError as exc:
+        return {"ok": False, "error": str(exc)}
+    if not mine:
+        return {"ok": False, "error": f"Boostlingo took the request, but {who} is not on the appointment. Look at it in Boostlingo."}
+    if not _confirmed(mine):
+        status_name = text((mine.get("status") or {}).get("name")) or "not confirmed"
+        return {"ok": False, "error": f"{who} is on it as {status_name}, not Confirmed. Confirm them in Boostlingo, then continue."}
+    log_lookup(f"walk-in:{appointment_id}", "interpreter put on it")
+    return {"ok": True, "said": f"{who} is on it, Confirmed."}
+
+
+def mark_completed(appointment_id: int) -> dict:
+    """Move a past appointment from Archived to Completed, once an interpreter is confirmed on it. Read back: Completed."""
+    if _made_up(appointment_id):
+        try:
+            services.client.complete(appointment_id)
+        except BoostlingoError as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "dry": True, "said": "Would be marked Completed (dry run: not sent)."}
+    try:
+        record = services.client.appointment(int(appointment_id))
+        if record.get("appointmentStateId") != COMPLETED:
+            if record.get("appointmentStateId") != ARCHIVED:
+                return {"ok": False, "error": f"It is {text(record.get('appointmentStateName')) or 'in another state'} in Boostlingo, not Archived, "
+                                              "so it was not marked Completed. Look at it there."}
+            if not any(_confirmed(i) for i in _on_it(record)):
+                return {"ok": False, "error": "No interpreter is confirmed on it yet, so it was not marked Completed."}
+            status, body = services.client.complete(int(appointment_id))
+            if status != 200:
+                return _refused(status, body)
+            record = services.client.appointment(int(appointment_id))
+    except BoostlingoError as exc:
+        return {"ok": False, "error": str(exc)}
+    if record.get("appointmentStateId") != COMPLETED:
+        return {"ok": False, "error": f"Boostlingo took the request, but the appointment is still {text(record.get('appointmentStateName')) or 'not Completed'}."}
+    log_lookup(f"walk-in:{appointment_id}", "completed")
+    return {"ok": True, "said": "Completed."}
+
+
+def attach_signature(appointment_id: int, filename: str, data: bytes, content_type: str = "") -> dict:
+    """Upload the signed sheet to the appointment's Signature section under `filename`. An appointment that already
+    has a signature file is left alone: the same name counts as done, another name stops the step. Read back: the file
+    is listed."""
+    if _made_up(appointment_id):
+        try:
+            services.client.upload_signature(appointment_id, filename, data, content_type)
+        except BoostlingoError as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "dry": True, "file": filename, "said": f"{filename} would be uploaded as its signature (dry run: not sent)."}
+
+    def signatures() -> list[dict]:
+        return [f for f in services.client.files(int(appointment_id)) if f.get("fileType") == SIGNATURE_FILE]
+    try:
+        have = signatures()
+        if not have:
+            if not data:
+                return {"ok": False, "error": "The sheet's file is no longer here to upload."}
+            status, body = services.client.upload_signature(int(appointment_id), filename, data, content_type)
+            if status != 200:
+                return _refused(status, body)
+            have = signatures()
+        elif not any(text(f.get("filename")) == filename for f in have):
+            return {"ok": False, "error": f"It already has a signature file ({text(have[0].get('filename')) or 'unnamed'}), so {filename} was not uploaded. "
+                                          "Look at it in Boostlingo."}
+    except BoostlingoError as exc:
+        return {"ok": False, "error": str(exc)}
+    if not any(text(f.get("filename")) == filename for f in have):
+        return {"ok": False, "error": f"Boostlingo took the upload, but {filename} is not among the appointment's files."}
+    log_lookup(f"walk-in:{appointment_id}", "signature uploaded")
+    return {"ok": True, "file": filename, "said": f"{filename} is on it as its signature."}
+
+
+def add_tag(appointment_id: int, tag_name: str, account_id: int | None = None) -> dict:
+    """Give the appointment the tag of this name, found in Boostlingo's own list, beside any tags it already has.
+    Read back: the appointment carries it."""
+    wanted = text(tag_name).strip().lower()
+
+    def carries(record: dict) -> bool:
+        return any(isinstance(t, dict) and text(t.get("name")).strip().lower() == wanted for t in record.get("tags") or [])
+    try:
+        tag = next((t for t in services.client.tags(account_id) if text(t.get("name")).strip().lower() == wanted), None)
+        if not tag:
+            return {"ok": False, "error": f"Boostlingo has no tag named {tag_name} for this account."}
+        if _made_up(appointment_id):
+            services.client.set_tags(appointment_id, [tag["id"]])
+            return {"ok": True, "dry": True, "said": f"The {tag_name} tag would be added (dry run: not sent)."}
+        record = services.client.appointment(int(appointment_id))
+        if not carries(record):
+            have = [t["id"] for t in record.get("tags") or [] if isinstance(t, dict) and t.get("id")]
+            status, body = services.client.set_tags(int(appointment_id), have + [tag["id"]])
+            if status != 200:
+                return _refused(status, body)
+            record = services.client.appointment(int(appointment_id))
+    except BoostlingoError as exc:
+        return {"ok": False, "error": str(exc)}
+    if not carries(record):
+        return {"ok": False, "error": f"Boostlingo took the request, but the appointment does not carry the {tag_name} tag."}
+    log_lookup(f"walk-in:{appointment_id}", f"tag {tag_name}")
+    return {"ok": True, "said": f"Tagged {tag_name}."}

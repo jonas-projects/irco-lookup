@@ -33,7 +33,7 @@ def saved_bookings():
                      "can_edit": bool(e.get("id")) and bool(start) and start > datetime.now(timezone.utc),
                      "saved_local": f"{saved_at.astimezone(DAY_TZ):%b} {saved_at.astimezone(DAY_TZ).day}, {clock(saved_at.astimezone(DAY_TZ))}" if saved_at else "",
                      "number": str(e.get("number") or ""), "account": e.get("account") or "", "subject": e.get("subject") or "",
-                     "language": e.get("language") or "", "boostlingo_url": e.get("boostlingo_url") or "",
+                     "language": e.get("language") or "", "local_notes": e.get("local_notes") or "", "excluded": e.get("excluded") or "", "boostlingo_url": e.get("boostlingo_url") or "",
                      "broadcast": e.get("broadcast") if "broadcast" in e else None, "broadcast_error": e.get("broadcast_error") or "",
                      "queue": q})
     return render_template("saved.html", entries=rows, log_path=str(SAVED_FILE))

@@ -108,6 +108,61 @@ def test_without_dry_run_each_writer_posts_to_its_own_address(wire):
                     (f"{BASE}/api/web/appointment/action", {"appointmentId": 123456, "action": 2, "actionInterpreterIds": [7]})]
 
 
+# --- the writes for a visit entered afterwards: Completed, its tags, the signed sheet -----------------
+
+SHEET = b"%PDF-1.4 a made-up sheet, not a real one"
+
+
+def test_dry_run_sends_none_of_the_walk_in_writes(wire, tmp_path):
+    log = tmp_path / "dry-run.jsonl"
+    client = Boostlingo(BASE, "someone@example.org", "not-a-real-password", dry_run=True, dry_log=log)
+
+    assert client.complete(123456) == (200, {"dryRun": True})
+    assert client.set_tags(123456, [725]) == (200, {"dryRun": True})
+    assert client.upload_signature(123456, "CON_12.15.2026_16.30&1000000000001.pdf", SHEET, "application/pdf") == (200, {"dryRun": True})
+
+    assert wire.calls == [], "a dry run must not send anything, not even a sign-in"
+    done, tagged, uploaded = client.dry_writes
+    assert (done["path"], done["payload"]) == ("/api/web/appointment/action", {"appointmentId": 123456, "action": 38, "actionInterpreterIds": None})
+    assert (tagged["path"], tagged["payload"]) == ("/api/web/appointment/tags", {"appointmentId": 123456, "appointmentTagIds": [725], "isTraining": False})
+    assert (uploaded["path"], uploaded["payload"]) == ("/api/web/appointment/file", {"appointmentId": 123456, "fileType": 2})
+    assert uploaded["file"] == {"name": "CON_12.15.2026_16.30&1000000000001.pdf", "size": len(SHEET), "type": "application/pdf"}
+    kept = log.read_text(encoding="utf-8")
+    assert "CON_12.15.2026_16.30&1000000000001.pdf" in kept and "made-up sheet" not in kept, "a file's contents are never kept"
+
+
+def test_without_dry_run_the_walk_in_writes_are_the_requests_boostlingos_pages_send(wire):
+    client = Boostlingo(BASE, "someone@example.org", "not-a-real-password", dry_run=False)
+    client.complete(123456)
+    client.set_tags(123456, [725, 9])
+    client.upload_signature(123456, "MCHD_12.15.2026_16.30&1000000000001.jpeg", SHEET, "image/jpeg")
+    done, tagged, uploaded = [(url, kwargs) for method, url, kwargs in wire.calls if not url.endswith("/signin")]
+    head = {"Authorization": "Bearer token-1"}
+    assert done == (f"{BASE}/api/web/appointment/action",
+                    {"json": {"appointmentId": 123456, "action": 38, "actionInterpreterIds": None}, "headers": head, "timeout": 60})
+    assert tagged == (f"{BASE}/api/web/appointment/tags",
+                      {"json": {"appointmentId": 123456, "appointmentTagIds": [725, 9], "isTraining": False}, "headers": head, "timeout": 60})
+    # the sheet goes as a browser sends an upload: a form with the file beside the two values, no JSON
+    assert uploaded == (f"{BASE}/api/web/appointment/file",
+                        {"data": {"appointmentId": "123456", "fileType": "2"},
+                         "files": {"file": ("MCHD_12.15.2026_16.30&1000000000001.jpeg", SHEET, "image/jpeg")}, "headers": head, "timeout": 180})
+
+
+def test_the_fake_keeps_an_upload_without_its_contents(boostlingo):
+    boostlingo.upload_signature(800001, "CON_12.15.2026_16.30&1000000000001.pdf", SHEET, "application/pdf")
+    assert boostlingo.writes == [("/api/web/appointment/file", {"appointmentId": 800001, "fileType": 2})]
+    assert boostlingo.uploads == [{"path": "/api/web/appointment/file", "name": "CON_12.15.2026_16.30&1000000000001.pdf",
+                                   "size": len(SHEET), "type": "application/pdf"}]
+
+
+def test_the_tags_and_files_of_an_appointment_are_read(boostlingo):
+    boostlingo.answer("GET", "/api/web/appointment/tags", {"items": [{"id": 725, "name": "Verified Signature", "companyAccountIds": []}, {"name": "no id"}]})
+    boostlingo.answer("GET", "/api/web/appointment/files/800001", {"files": [{"id": 1, "name": "Signature", "filename": "x.pdf", "fileType": 2}]})
+    assert boostlingo.tags(4424) == [{"id": 725, "name": "Verified Signature", "companyAccountIds": []}]
+    assert boostlingo.asked[-1] == ("GET", "/api/web/appointment/tags", {"companyAccountId": 4424, "includeDeleted": False, "isTraining": False}, None)
+    assert boostlingo.files(800001) == [{"id": 1, "name": "Signature", "filename": "x.pdf", "fileType": 2}]
+
+
 def test_a_refusal_comes_back_as_status_and_body(wire):
     wire.write_answers = [Answer(400, {"global": ["Start time is in the past."]})]
     client = Boostlingo(BASE, "someone@example.org", "not-a-real-password", dry_run=False)

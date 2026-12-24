@@ -10,7 +10,7 @@ import pytest
 import fakes
 
 PAGES = ["/", "/email", "/find?from=requester1@example.org", "/find?q=Example", "/address?q=100+Example+St", "/day", "/day?date=2030-01-07", "/new", f"/new?account={fakes.ACCOUNT_ID}",
-         "/save", "/saved", "/broadcasts", "/table", "/ohp", "/mchd", "/watches"]
+         "/save", "/saved", "/broadcasts", "/table", "/ohp", "/mchd", "/walkin", "/watches"]
 
 
 @pytest.mark.parametrize("path", PAGES)
@@ -59,6 +59,21 @@ def test_the_day_view_shows_what_needs_attention_unless_asked_for_more(web, boos
     assert [n for n, shown in lines.items() if shown] == ["1000000000003", "1000000000001", "1000000000002"]   # by start time
 
 
+def test_only_a_possible_duplicate_brings_a_covered_booking_to_needs_attention(web, boostlingo):
+    """Same person twice on one account: a team pair (titles citing each other's number) or the same person later that
+    day is covered and fine; overlapping without being a pair is a possible duplicate, which needs a look."""
+    def row(n, start, end, person, **changes):
+        return fakes.list_row(800000 + n, 1000000000000 + n, f"2030-01-07T{start}:00Z", f"2030-01-07T{end}:00Z", state=5,
+                              consumer={"consumerTypeId": 2, "firstName": person, "lastName": "Example", "phone": None, "fileId": None}, **changes)
+    boostlingo.day = [row(1, "17:00", "18:00", "Client One", title="Team with 1000000000002"), row(2, "17:30", "18:30", "Client One"),
+                      row(3, "17:00", "18:00", "Client Two"), row(4, "21:00", "22:00", "Client Two"),
+                      row(5, "18:00", "19:00", "Client Three"), row(6, "18:15", "19:15", "Client Three")]
+    lines = day_lines(web.get("/day?date=2030-01-07").get_data(as_text=True))
+    assert [n for n, shown in lines.items() if shown] == ["1000000000005", "1000000000006"], lines
+    active = web.get("/day?date=2030-01-07&show=active").get_data(as_text=True)
+    assert active.count("Team booking</span>") == 2 and all(day_lines(active).values()), "the tag still shows, under Active"
+
+
 def test_a_day_view_line_opens_its_panel_and_its_history_is_read_on_demand(web, boostlingo):
     boostlingo.day = [fakes.list_row(800001, 1000000000001, "2030-01-07T17:00:00Z", "2030-01-07T18:00:00Z", state=3)]
     page = web.get("/day?date=2030-01-07").get_data(as_text=True)
@@ -99,7 +114,7 @@ def test_another_host_name_is_refused(web):
     assert web.get("/", headers={"Host": "irco.example.org"}).status_code == 403
 
 
-@pytest.mark.parametrize("path", ["/new/save", "/new/paste", "/saved/subject", "/saved/broadcast", "/broadcasts/send", "/mchd/save"])
+@pytest.mark.parametrize("path", ["/new/save", "/new/paste", "/new/coverage", "/saved/subject", "/saved/broadcast", "/broadcasts/send", "/mchd/save"])
 def test_a_post_from_another_site_is_refused(web, boostlingo, path):
     assert web.post(path, data={}, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
     assert boostlingo.writes == []

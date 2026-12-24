@@ -22,8 +22,8 @@ bp = Blueprint("day", __name__)
 
 
 SHOW = {
-    # Needs attention: active bookings with no interpreter set yet, and active ones the page flagged (a duplicate
-    # or team tag, or a check's warning or note), whatever their state. See needs_attention().
+    # Needs attention: active bookings with no interpreter set yet, and active ones the page flagged (a possible
+    # duplicate, or a check's warning or note), whatever their state. See needs_attention().
     "needs": ("Needs attention", {"needs", "covered", "other"}),
     "active": ("Active", {"needs", "covered", "other"}),
     "covered": ("Covered", {"covered"}),
@@ -36,8 +36,9 @@ FORMER_SHOW = {"flagged": "needs"}   # filters merged into another, so saved lin
 
 
 def needs_attention(x: dict) -> bool:
-    """No interpreter set yet, or flagged by the page; canceled and archived never."""
-    return x["group"] in SHOW["needs"][1] and (x["group"] == "needs" or bool(x["flags"]) or bool(x["issues"]))
+    """No interpreter set yet, or flagged by the page; canceled and archived never. A team pair or the same person later
+    that day is only something to know (its tag still shows under Active): a covered booking with nothing else is fine."""
+    return x["group"] in SHOW["needs"][1] and (x["group"] == "needs" or any(f["kind"] == "dup" for f in x["flags"]) or bool(x["issues"]))
 
 
 def mark(x: dict) -> tuple[str, str] | None:

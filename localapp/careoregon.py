@@ -54,6 +54,61 @@ def names_careoregon(text: str) -> bool:
     return False
 
 
+COVERAGE_KEYS = ("status", "how", "first", "last", "dob", "member_id", "plan", "product", "start", "end")
+
+# An OHP (Medicaid) id wherever an email writes it: under "OHP #", but also "Member ID", "Medicaid #", "Insurance ID" or
+# a form's Comments box. Its shape is mchd.MEDICAID's; HealthTrio's copy may carry a plan suffix (EN701G1H_BRG).
+OHP_IN_TEXT = re.compile(r"(?<![A-Za-z0-9])([A-Z]{2}\d{3}[A-Z0-9]\d[A-Z])(?:_[A-Za-z]+)?(?![A-Za-z0-9])")
+LINK_OR_ADDRESS = re.compile(r"\S+@\S+|\b(?:https?://|www\.)\S+", re.I)
+MEETING_CODE = re.compile(r"(?i)pass\s*code|password|\bpin\b|meeting\s*(?:id|number)|access\s*code")
+
+
+def ohp_ids_in(*texts: str) -> list[str]:
+    """The OHP ids written anywhere in these texts, each once, in the order found. Links, email addresses and
+    lines about a meeting's passcode or ID are skipped: a passcode can have the same shape."""
+    found: list[str] = []
+    for text in texts:
+        for line in LINK_OR_ADDRESS.sub(" ", text or "").splitlines():
+            if MEETING_CODE.search(line):
+                continue
+            for m in OHP_IN_TEXT.finditer(line):
+                if m.group(1) not in found:
+                    found.append(m.group(1))
+    return found
+
+
+def coverage_on(member: str, last: str, dob: str, day: str, dental: bool = False) -> dict:
+    """One client's CareOregon coverage on a day (YYYY-MM-DD, default today), read from the HealthTrio window you
+    are signed in to: by OHP id, else by last name and date of birth (YYYY-MM-DD or MM/DD/YYYY). For
+    `intake.py --coverage`, which asks the running app. Read only, and it never opens the window or signs in:
+    raises healthtrio.NotSignedIn when no signed-in HealthTrio tab is open, ValueError when the details can't be
+    searched."""
+    member = re.sub(r"\s", "", member or "").upper()
+    if member and not mchd.MEDICAID.match(member):
+        raise ValueError(f"{member} isn't an OHP id (two letters, three digits, a letter, a digit, a letter, like DM901T2V).")
+    born = None
+    if (dob or "").strip():
+        for fmt in ("%Y-%m-%d", "%m/%d/%Y"):
+            try:
+                born = datetime.strptime(dob.strip(), fmt).date()
+                break
+            except ValueError:
+                continue
+        if not born:
+            raise ValueError(f"{dob} isn't a date of birth; write it as YYYY-MM-DD or MM/DD/YYYY.")
+    if not member and not ((last or "").strip() and born):
+        raise ValueError("Give the client's OHP id, or their last name and date of birth.")
+    try:
+        asof = datetime.strptime(day.strip(), "%Y-%m-%d").date() if (day or "").strip() else date.today()
+    except ValueError:
+        raise ValueError(f"{day} isn't a date; write it as YYYY-MM-DD.") from None
+    if not services.healthtrio.status().get("signed_in"):
+        raise healthtrio.NotSignedIn("HealthTrio isn't signed in. Sign in to HealthTrio from IRCO lookup's header, then check again.")
+    cov = services.healthtrio.lookup(member, asof, (last or "").strip(), born, dental)
+    log_lookup("skill:careoregon", f"careoregon {cov.get('status', '')}")
+    return {"asof": asof.isoformat(), **{k: cov.get(k, "") for k in COVERAGE_KEYS}}
+
+
 def careoregon_coverage(text: str, req: dict, flags: list[str], log_key: str = "careoregon") -> dict | None:
     """A request billed to CareOregon, handled like the MCHD batch does: the client's coverage is checked in
     HealthTrio as of the first date, and with an active plan the booking goes on CareOregon Networks with
@@ -89,7 +144,15 @@ def careoregon_coverage(text: str, req: dict, flags: list[str], log_key: str = "
             req["notes"] = (req.get("notes", "") + f"\nBilling code given: {member}.").strip()
             fields.pop(CAREOREGON_LABELS["ohp"], None)
         member = ""
-    dental = bool(re.search(r"\bdental|dentist|orthodont", text, re.I)) or "dental" in (fields.get(CAREOREGON_LABELS["care"], "") or "").lower()
+    if not member:   # the OHP id written elsewhere in the email: a Comments box, "Member ID", the notes
+        ids = ohp_ids_in(text, req.get("notes", ""), *(str(v) for v in fields.values()))
+        if len(ids) == 1:
+            member = ids[0]
+            flags[:] = [f for f in flags if member not in f]   # the reader's own doubt about that value ("meaning unclear")
+            flags.append(f"OHP id {member} found in the email outside an OHP field; HealthTrio was searched with it. Check it is the client's.")
+        elif ids:
+            flags.append(f"The email has several ids shaped like an OHP id ({', '.join(ids)}); none was used. Check which is the client's.")
+    dental =bool(re.search(r"\bdental|dentist|orthodont", text, re.I)) or "dental" in (fields.get(CAREOREGON_LABELS["care"], "") or "").lower()
     first_date = next((d for d in req.get("dates") or [] if d), "")
     try:
         asof = datetime.strptime(first_date, "%Y-%m-%d").date() if first_date else date.today()
@@ -98,12 +161,18 @@ def careoregon_coverage(text: str, req: dict, flags: list[str], log_key: str = "
     result: dict = {"client": f"{first} {last}".strip(), "asof": asof.isoformat(), "member": member, "status": "", "how": "", "plan": "", "note": ""}
     agency = fields.get(CAREOREGON_LABELS["agency"]) or ("" if CAREOREGON.search(req.get("account", "")) else req.get("account", ""))
     try:
-        cov = services.healthtrio.lookup(member, asof, last, dob, dental)
+        cov = services.healthtrio.lookup(member, asof, last, dob, dental, first_name=first)
     except healthtrio.NotSignedIn as exc:   # its sentence says which: no window, no HealthTrio tab, the session ended
         result.update(status="not checked", note=f"HealthTrio: {exc}")
         cov = None
     except Exception as exc:  # noqa: BLE001
         result.update(status="not checked", note=f"HealthTrio lookup failed: {exc}")
+        cov = None
+    if cov and cov.get("status") == "active" and mchd.name_doubt(cov, first):
+        # found by last name and birth date, but under another first name (a sibling born the same day, or another
+        # spelling): nothing of it is taken, least of all the OHP id
+        result.update(status="not checked", note=f"{mchd.doubt_said(cov, first)}; its OHP id and plan were not taken. "
+                                                 "Check the client's first name and OHP id with the requester.")
         cov = None
     if cov:
         result.update(status=cov.get("status", ""), how=cov.get("how", ""), plan=cov.get("plan", ""),

@@ -638,27 +638,34 @@
 
   // The Requested interpreter box, matched to Boostlingo's interpreters: under it, each name with the closest ones and
   // the one picked when that is clear. The picks (ids) go with the form, so the broadcast invites exactly them.
-  var picks = byId("requested_picks"), pickedIds = byId("requested_ids"), picksTimer = null, picksAsked = null;
-  function loadPicks() {
-    if (!picks || !requestedBox || !pickedIds) return;
-    var name = requestedBox.value.trim(), lang = form.elements.lang_to ? form.elements.lang_to.value : "";
-    var key = name + "|" + lang;
-    if (key === picksAsked) return;
-    picksAsked = key;
-    if (!name) { picks.innerHTML = ""; pickedIds.value = ""; return; }
-    picks.textContent = "Looking for them in Boostlingo…";
-    var url = form.getAttribute("data-interpreters") + "?" + new URLSearchParams({requested: name, lang_to: lang, ids: pickedIds.value}).toString();
-    fetch(url, {credentials: "same-origin"})
-      .then(function (r) { return r.json(); })
-      .then(function (data) {
-        if (key !== picksAsked) return;   // the box has changed since
-        if (data.error) { picks.textContent = data.error + " The broadcast will go by the name as written."; return; }
-        picks.innerHTML = data.html || "";
-        pickedIds.value = data.ids || "";
-      })
-      .catch(function () { if (key === picksAsked) picks.textContent = "Couldn't look the names up; the broadcast will go by the name as written."; });
-  }
-  if (picks) {
+  // The same for the Don't invite box: whoever is picked there is left out of the broadcast.
+  // byRequester: an "Ana" that fits several is settled by who has worked for the form's requester before.
+  function namePicker(box, picks, pickedIds, byRequester) {
+    if (!box || !picks || !pickedIds) return;
+    var timer = null, asked = null;
+    function load() {
+      var name = box.value.trim(), lang = form.elements.lang_to ? form.elements.lang_to.value : "";
+      var params = {requested: name, lang_to: lang, ids: pickedIds.value};
+      if (byRequester && form.elements.requester && form.elements.requester.value) {
+        params.account = form.elements.account ? form.elements.account.value : "";
+        params.requester = form.elements.requester.value;
+      }
+      var key = name + "|" + lang + "|" + (params.requester || "");
+      if (key === asked) return;
+      asked = key;
+      if (!name) { picks.innerHTML = ""; pickedIds.value = ""; return; }
+      picks.textContent = "Looking for them in Boostlingo…";
+      var url = form.getAttribute("data-interpreters") + "?" + new URLSearchParams(params).toString();
+      fetch(url, {credentials: "same-origin"})
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          if (key !== asked) return;   // the box has changed since
+          if (data.error) { picks.textContent = data.error + " The broadcast will go by the name as written."; return; }
+          picks.innerHTML = data.html || "";
+          pickedIds.value = data.ids || "";
+        })
+        .catch(function () { if (key === asked) picks.textContent = "Couldn't look the names up; the broadcast will go by the name as written."; });
+    }
     picks.addEventListener("change", function (e) {
       if (!e.target.classList.contains("pick-select")) return;
       pickedIds.value = Array.prototype.map.call(picks.querySelectorAll(".pick-select"), function (s) { return s.value; })
@@ -669,10 +676,13 @@
         pill.className = "pill " + (e.target.value ? "ok" : "warn");
       }
     });
-    if (requestedBox) requestedBox.addEventListener("input", function () { clearTimeout(picksTimer); picksTimer = setTimeout(loadPicks, 700); });
-    if (form.elements.lang_to) form.elements.lang_to.addEventListener("change", loadPicks);
-    loadPicks();
+    box.addEventListener("input", function () { clearTimeout(timer); timer = setTimeout(load, 700); });
+    if (form.elements.lang_to) form.elements.lang_to.addEventListener("change", load);
+    if (byRequester && form.elements.requester) form.elements.requester.addEventListener("change", load);
+    load();
   }
+  namePicker(requestedBox, byId("requested_picks"), byId("requested_ids"), true);
+  namePicker(byId("excluded"), byId("excluded_picks"), byId("excluded_ids"));
   function broadcastText(bc) {
     if (!bc) return "";
     if (bc.said) return (bc.ok ? " " : " Created, but not broadcast: ") + bc.said;   // the server's own sentence
@@ -691,6 +701,26 @@
     if (bc.conflicts) extra.push(bc.conflicts + " with a conflict at that time");
     return t + (extra.length ? " (" + extra.join(", ") + ")" : "") + ".";
   }
+  // In the save step, before anything is created: about how many interpreters the broadcast would invite, worked out
+  // by the server from a similar booking (Boostlingo lists who is eligible only once an appointment exists).
+  var bcPreview = byId("save_bc_preview"), previewAsked = 0;
+  function loadBroadcastPreview() {
+    if (!bcPreview) return;
+    var asked = ++previewAsked;
+    bcPreview.innerHTML = "";
+    bcPreview.hidden = !(broadcastBox && broadcastBox.checked);
+    if (bcPreview.hidden) return;
+    bcPreview.appendChild(textNode("p", "hint", "Counting who the broadcast would go to…"));
+    fetch(form.getAttribute("data-broadcast-preview") + "?" + query(), {credentials: "same-origin"})
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (asked !== previewAsked) return;   // closed or asked again since
+        bcPreview.innerHTML = data.html || "";
+        if (data.error) bcPreview.appendChild(textNode("p", "hint", "Couldn't count who it would go to: " + data.error));
+        bcPreview.hidden = !bcPreview.firstChild;
+      })
+      .catch(function () { if (asked === previewAsked) { bcPreview.innerHTML = ""; bcPreview.appendChild(textNode("p", "hint", "Couldn't count who it would go to.")); } });
+  }
   if (saveBtn) {
     // The preview scrolls on its own: bring what just appeared in it into view
     var reveal = function (node) { if (node && node.scrollIntoView) node.scrollIntoView({block: "nearest"}); };
@@ -699,9 +729,11 @@
       var billingNote = byId("save_billing_note"), subjectBox = form.querySelector("[name=subject]");
       if (billingNote) billingNote.hidden = !(subjectBox && /\breq\.?\s*scheduling\s+call\b/i.test(subjectBox.value));   // core.text.is_scheduling_call
       saveConfirm.hidden = false; saveBtn.disabled = true; reveal(saveConfirm);
+      loadBroadcastPreview();
     });
-    byId("save_no").addEventListener("click", function () { saveConfirm.hidden = true; updateSaveBox(lastMissing, lastCount); });
+    byId("save_no").addEventListener("click", function () { previewAsked++; saveConfirm.hidden = true; updateSaveBox(lastMissing, lastCount); });
     byId("save_yes").addEventListener("click", function () {
+      previewAsked++;
       saveConfirm.hidden = true;
       saveHint.textContent = "Saving…";
       var qs = query();
@@ -747,6 +779,7 @@
                 li.appendChild(bc);
               }
               if (r.billing) li.appendChild(textNode("span", r.billing.ok ? "muted" : "error-text", " " + r.billing.said));
+              if (r.follow_up) li.appendChild(textNode("span", r.follow_up.ok ? "muted" : "error-text", " " + r.follow_up.said));
             } else {
               allOk = false;
               li.appendChild(textNode("span", "error-text", "Not saved: " + (r.error || "")));

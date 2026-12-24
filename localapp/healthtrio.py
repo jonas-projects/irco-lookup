@@ -17,6 +17,10 @@ Each lookup does what the Katalon "Extract Codes" script did: search Eligibility
 ID as of the appointment date, else by last name and birth date; pick the dental plan for a dental
 clinic (else CareOregon Advantage, then Bridge, then any other); and read the member's name, birth
 date, member ID and benefit plan, or note there's no eligibility on that date.
+
+One thing it does that the script did not: a search by last name and birth date finds everyone who shares
+them (siblings born the same day), so the patient's first name, when the caller gives it, says whose plan
+is opened (person_rows), and the answer lists who else was found.
 """
 
 import json
@@ -35,6 +39,8 @@ from pathlib import Path
 from urllib.parse import urlencode, urljoin
 
 import settings
+from core.audit import log_lookup
+from core.text import first_name_fit, name_tokens
 
 BASE = "https://www.healthtrioconnect.com"
 HOME_URL = f"{BASE}/app/index.page"
@@ -219,6 +225,35 @@ def covering(found: list[dict], asof: date, dental: bool = False) -> dict | None
     return pick(rows, dental) or (rows[0] if rows else None)
 
 
+def person_rows(found: list[dict], first_name: str) -> list[dict]:
+    """Of the rows a search by last name and birth date found, those of the person a first name means. Such a search
+    finds everyone who shares the two (siblings born the same day), with a row for each of their plans, and the
+    plan alone must not choose between them. The rows whose first name is the given one letter for letter; failing
+    that, the rows it fits loosely (core.text.first_name_fit) when they are all one person's. Otherwise every row,
+    as found: nothing here tells them apart, and the answer says who else was found so that the booking is held
+    until someone has looked (mchd.name_doubt)."""
+    if not (first_name or "").strip():
+        return found
+    fit = [first_name_fit(first_name, r["name"].partition(",")[2]) for r in found]
+    exact = [r for r, f in zip(found, fit) if f == 2]
+    loose = [r for r, f in zip(found, fit) if f == 1]
+    if exact:
+        return exact
+    return loose if len({" ".join(name_tokens(r["name"])) for r in loose}) == 1 else found
+
+
+def other_people(found: list[dict], chosen: dict) -> list[dict]:
+    """Who else a search found besides the person of the chosen row, each once: [{"first", "last"}]."""
+    out, seen = [], {" ".join(name_tokens(chosen["name"]))}
+    for r in found:
+        key = " ".join(name_tokens(r["name"]))
+        if key not in seen:
+            seen.add(key)
+            last, _, first = r["name"].partition(",")
+            out.append({"first": title_name(first), "last": title_name(last)})
+    return out
+
+
 def tab_signed_in(title: str, url: str) -> bool:
     """Whether a tab, by its address and title, shows a signed-in HealthTrio page: "Health Portals - Home",
     not "... Login", "Just a moment..." or an expired session (/app/login/twofactorauth.page is not yet)."""
@@ -246,9 +281,11 @@ class HealthTrio:
         self._jobs: queue.Queue = queue.Queue()
         self._worker = None
         self._browser = None      # Playwright's connection to the window (in the worker thread only)
+        self._browser_port: int | None = None   # the debugging port of the window that connection was made to
         self._token = ""          # HealthTrio's xsesschk, which its links and forms carry
         self._last_ping = 0.0     # when the session was last exercised (ping or lookup), and whether it answered signed in
         self._last_ok: bool | None = None
+        self._last_problem = ""   # what the last failed ping said, so the log gets it once and not every few seconds
 
     def _port(self) -> int | None:
         """The window's debugging port, from the file this app writes into its profile when starting it
@@ -299,13 +336,26 @@ class HealthTrio:
         try:
             self._run(self._ping)
             self._last_ok, self._last_ping = True, time.time()
+            self._last_problem = ""
             return True
-        except NotSignedIn:
+        except NotSignedIn as exc:
             self._last_ok, self._last_ping = False, time.time()
+            self._log_problem(str(exc))
             return False
-        except Exception:  # noqa: BLE001  (the window went away mid-call, Playwright hiccup): say nothing new
+        except Exception as exc:  # noqa: BLE001  (the window went away mid-call, Playwright hiccup): the status says nothing new
             self._last_ping = time.time()
+            self._log_problem(type(exc).__name__)   # the name only: a browser error's text can hold an address with the session in it
             return False
+
+    def _log_problem(self, problem: str) -> None:
+        """Put why a ping failed in the lookup log, once until it changes or a ping succeeds."""
+        if problem == self._last_problem:
+            return
+        self._last_problem = problem
+        try:
+            log_lookup("healthtrio", f"check failed: {problem}")
+        except OSError:
+            pass
 
     def _ping(self) -> None:
         self._get(self._tab(), HOME_URL)
@@ -366,12 +416,26 @@ class HealthTrio:
         if not port:
             self._browser = None
             raise NotSignedIn("Open HealthTrio (Sign in to HealthTrio) and sign in, then check coverage again.")
-        if self._browser is None or not self._browser.is_connected():
-            self._browser = self._pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
-        pages = [p for c in self._browser.contexts for p in c.pages if "healthtrioconnect.com" in p.url]
+        # Playwright learns that tabs or the window have closed only while one of its calls runs. Between lookups its
+        # list of tabs, and is_connected(), are what they were: a window opened since has another port, and a list
+        # without a HealthTrio tab may be an old one. Connect again in both cases, or a new sign-in is never seen.
+        pages = []
+        if self._browser is not None and self._browser_port == port and self._browser.is_connected():
+            pages = self._healthtrio_pages()
+        if not pages:
+            self._connect(port)
+            pages = self._healthtrio_pages()
         if not pages:
             raise NotSignedIn("The HealthTrio window has no HealthTrio tab open; sign in there again.")
         return next((p for p in pages if tab_signed_in(p.title(), p.url)), pages[0])
+
+    def _connect(self, port: int) -> None:
+        self._browser, self._token = None, ""   # the token belonged to the session seen through the old connection
+        self._browser = self._pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+        self._browser_port = port
+
+    def _healthtrio_pages(self) -> list:
+        return [p for c in self._browser.contexts for p in c.pages if "healthtrioconnect.com" in p.url]
 
     def _get(self, tab, url: str, params=None) -> Page:
         full = urljoin(BASE, url) + (("&" if "?" in url else "?") + urlencode(params) if params else "")
@@ -459,14 +523,18 @@ class HealthTrio:
                 "product": plan.get("Product", "") or out["product"], "start": us_date(plan.get("Start Date", "")) or out["start"],
                 "end": us_date(plan.get("End Date", "")) or out["end"]}
 
-    def lookup(self, member_id: str, asof: date, last_name: str = "", dob: date | None = None, dental: bool = False) -> dict:
+    def lookup(self, member_id: str, asof: date, last_name: str = "", dob: date | None = None, dental: bool = False,
+               first_name: str = "") -> dict:
         """Coverage as of a date: {status: active | expired | not found, how, first, last, dob, member_id,
-        plan, product, start, end}. Raises NotSignedIn when HealthTrio wants a sign-in."""
-        return self._run(self._lookup, member_id, asof, last_name, dob, dental)
+        plan, product, start, end}. A search by last name and birth date finds everyone who shares them: with
+        `first_name` the person of that name is taken (person_rows), and "others" lists who else was found.
+        Raises NotSignedIn when HealthTrio wants a sign-in."""
+        return self._run(self._lookup, member_id, asof, last_name, dob, dental, first_name)
 
-    def _lookup(self, member_id: str, asof: date, last_name: str, dob: date | None, dental: bool) -> dict:
+    def _lookup(self, member_id: str, asof: date, last_name: str, dob: date | None, dental: bool, first_name: str = "") -> dict:
         tab = self._tab()
         how, chosen = "", None
+        others: list[dict] = []
         def choose(found):   # the plan whose dates cover the day first; else as the Katalon script chose
             return covering(found, asof, dental) or pick(found, dental)
         if member_id and re.fullmatch(r"[A-Za-z0-9]{6,12}", member_id):
@@ -475,9 +543,11 @@ class HealthTrio:
         if not chosen and last_name and dob:
             for variant in name_variants(last_name):   # as typed, then the spellings HealthTrio may hold instead
                 tried.append(variant)
-                chosen = choose(self._search(tab, False, variant, asof, dob))
+                everyone = self._search(tab, False, variant, asof, dob)
+                chosen = choose(person_rows(everyone, first_name))      # the person first, then their plan
                 if chosen:
                     how = "last name and birth date" + (f" (as {variant!r})" if variant != last_name.strip() else "")
+                    others = other_people(everyone, chosen)
                     break
         if not chosen:
             return {"status": "not found", "how": "member ID" + (f", then birth date with the last name as {', '.join(repr(t) for t in tried)}" if tried else "")}
@@ -486,7 +556,7 @@ class HealthTrio:
         if "xsesschk=" not in href and self._token:
             href += ("&" if "?" in href else "?") + f"xsesschk={self._token}"
         page = self._get(tab, href)
-        base = {"how": how, "first": title_name(first), "last": title_name(last)}
+        base = {"how": how, "first": title_name(first), "last": title_name(last), **({"others": others} if others else {})}
         if "No Eligibility Found" in page.text:
             return {**base, "status": "expired"}
         member, plan = page.pairs("memberInformationTable"), page.pairs("benefitPlanInformationTable")

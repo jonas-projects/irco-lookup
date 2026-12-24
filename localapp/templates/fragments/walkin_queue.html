@@ -1,0 +1,25 @@
+{#- The sheets being entered, one line each, then the lines of the ones finished here. -#}
+{% set kinds = {"ready": "ok", "held": "warn", "stopped": "bad", "running": "warn", "skip": "quiet", "todo": "quiet", "done": "warn"} %}
+{% if not sheets and not kept %}
+<p class="empty">No sheets yet. Add the photos or PDFs of the walk-in sheets to start.</p>
+{% else %}
+<ul class="sheet-queue">
+  {% for q in sheets %}
+  {% set sum = q.summary or {"state": "todo", "label": "To fill in", "what": "Nothing typed yet"} %}
+  <li{% if q.id == current %} class="is-open" aria-current="true"{% endif %}>
+    <span class="q-name">{{ q.name }}</span>
+    <span class="q-what">{{ sum.what }}</span>
+    <span class="q-side"><span class="pill {{ kinds.get(sum.state, '') }}">{{ sum.label }}</span>
+      <a class="btn quiet small" href="{{ url_for('walkin.page', sheet=q.id) }}">Open</a>
+      <button type="button" class="btn quiet small" data-do="delete" data-sheet="{{ q.id }}" data-name="{{ q.name }}">Remove</button></span>
+  </li>
+  {% endfor %}
+  {% for line in kept %}
+  <li>
+    <span class="q-name">{{ line.file or line.number }}</span>
+    <span class="q-what">Finished{% if line.date %} · visit of {{ line.date }}{% endif %} · {{ {"COA": "CareOregon Networks", "MCHD": "Multco Health Division"}.get(line.kind, "") }} · {{ line.number }}{% if line.dry %} · dry run, nothing was sent{% endif %}</span>
+    <span class="q-side"><span class="pill state-done">Done</span><button type="button" class="btn quiet small" data-do="forget" data-number="{{ line.number }}">Delete the line</button></span>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}

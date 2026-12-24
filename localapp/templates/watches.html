@@ -22,24 +22,26 @@
   <h2>Needs you ({{ fired | length }})</h2>
   {% for w in fired %}
   <article class="watch-item mt-s" data-id="{{ w.id }}" data-appointment="{{ w.appointment_id }}">
-    <p class="tight"><strong>{{ w.event.text }}</strong> {{ pill("Reminder" if w.event.reminder else w.kind_text) }}{% if w.purpose_text %} {{ pill("Scheduling call", "info") }}{% endif %}</p>
+    <p class="tight"><strong>{{ w.event.text }}</strong> {{ pill("Reminder" if w.event.reminder else w.kind_text) }}{% if w.purpose_label %} {{ pill(w.purpose_label, "info") }}{% endif %}</p>
     <p class="small muted tight">Appointment {{ w.number }}{% if w.when %} · {{ w.when }}{% endif %}{% if w.account %} · {{ w.account }}{% endif %} · {{ w.since }}
       · <a href="{{ url_for('lookup.lookup', n=w.number) }}">Details</a> · <a href="{{ w.boostlingo_url }}" target="_blank" rel="noopener noreferrer">Boostlingo</a></p>
     {% if w.subject %}<p class="small tight">{{ w.subject }}</p>{% endif %}
     {% if w.note %}<p class="small tight note-text"><strong>Note:</strong> {{ w.note }}</p>{% endif %}
     {% if w.email %}{% set m = w.email %}
     <div class="mail-draft" data-to="{{ m.to }}">
-      <p class="small"><strong>Email the interpreter</strong>{% if m.to %} <span class="muted">{{ m.to }}</span>{% else %} <span class="error-text">no email address in their Boostlingo profile: find it there</span>{% endif %}</p>
+      <p class="small"><strong>Email the interpreter</strong>{% if m.to %} <span class="muted">{{ m.to }}</span>{% else %} <span class="error-text">no email address in their Boostlingo profile: find it there</span>{% endif %}{% if m.attach %} · <strong>attach the ODDS form</strong> in the mail window{% endif %}</p>
       <input type="text" class="draft-subject" value="{{ m.subject }}" aria-label="Email subject">
       <textarea class="draft-body" rows="10" aria-label="Email body">{{ m.body }}</textarea>
       <div class="actions">{% if m.to %}<a class="btn small mail-link" href="mailto:{{ m.to }}">Open in mail</a> <button type="button" class="btn ghost small copy-to">Copy address</button>{% endif %}
         <button type="button" class="btn ghost small copy-subject">Copy subject</button> <button type="button" class="btn ghost small copy-body">Copy body</button> <span class="small muted copy-note" role="status"></span></div>
     </div>
+    {% if w.purpose == 'scheduling_call' %}
     <div class="actions">
       <button class="btn ghost small watch-billing" type="button">Set the interpreter's pay to 15 min</button>
       <span class="small billing-confirm" hidden><span class="billing-text"></span> <button class="btn small billing-yes" type="button">Yes, set it</button> <button class="btn quiet small billing-no" type="button">Cancel</button></span>
       <span class="small billing-status" role="status"></span>
     </div>
+    {% endif %}
     {% elif w.interpreter.name %}
     <p class="small tight">{{ w.interpreter.name }}{% if w.interpreter.email %} · {{ w.interpreter.email }}{% endif %}{% if w.interpreter.phone %} · {{ w.interpreter.phone }}{% endif %}</p>
     {% endif %}
@@ -89,7 +91,7 @@
     </tbody>
   </table>
   </div>
-  {% else %}{{ empty("Nothing is being watched. Add an appointment above; a scheduling call is watched on its own once it is saved.") }}{% endif %}
+  {% else %}{{ empty("Nothing is being watched. Add an appointment above; a scheduling call, and an ODHS ODDS booking (for its ODDS form), are watched on their own once they are saved.") }}{% endif %}
 </section>
 
 

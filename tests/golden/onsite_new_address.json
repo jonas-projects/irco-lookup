@@ -212,7 +212,7 @@
     "zipCode": "97030",
     "zoneId": null
    },
-   "notes": "Travel: 28 min x 2 = 56 min, 1 hr minimum.",
+   "notes": null,
    "numberOfInterpreters": 1,
    "numberOfTrainers": 0,
    "otherServiceSubType": null,
@@ -284,7 +284,7 @@
    "Requester: Requester One 503-555-0101\n\nNotes:\n- Park behind the building."
   ],
   [
-   "notes",
+   "local_notes",
    "Travel: 28 min x 2 = 56 min, 1 hr minimum."
   ],
   [

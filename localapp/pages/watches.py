@@ -5,8 +5,8 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, render_template, request
 
-from appointments.watches import (DEFAULT_UNFILLED_HOURS, KINDS, NOTE_LENGTH, PURPOSES, add_watch, check_watches, edit_watch,
-                                  interpreter_email, last_checked, read_watches, settle)
+from appointments.watches import (DEFAULT_UNFILLED_HOURS, KINDS, NOTE_LENGTH, PURPOSE_LABELS, PURPOSES, add_watch, check_watches,
+                                  edit_watch, follow_up_email, last_checked, read_watches, settle)
 from boostlingo import BoostlingoError
 from core.timefmt import DAY_TZ, fmt_time, parse_utc
 import services
@@ -31,11 +31,12 @@ def _row(w: dict) -> dict:
     if w.get("kind") == "reminder":
         r["kind_text"] = "a reminder only"
     r["purpose_text"] = PURPOSES.get(w.get("purpose") or "", "")
+    r["purpose_label"] = PURPOSE_LABELS.get(w.get("purpose") or "", "")
     r["boostlingo_url"] = appointment_url(w.get("number"))
     since = parse_utc(w.get("fired_at") or w.get("ended_at") or w.get("settled_at") or w.get("created_at"))
     r["since"] = fmt_time(since, DAY_TZ) if since else ""
     r["interpreter"] = (w.get("event") or {}).get("interpreter") or {}
-    r["email"] = interpreter_email(w) if w.get("status") == "fired" and w.get("purpose") == "scheduling_call" else None
+    r["email"] = follow_up_email(w)
     return r
 
 

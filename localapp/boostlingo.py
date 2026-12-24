@@ -4,9 +4,11 @@ Uses the same API as the web app at https://irco.interpretmanager.com (see
 the Boostlingo API Reference doc). Signs in with your own login; the token is
 kept in memory only.
 
-Three methods write: save_appointment (create), update_appointment (edit) and
-broadcast (invite interpreters). All three go through _write, and nothing else
-does. Everything else reads, including the searches that are sent as POST.
+These methods write: save_appointment (create), update_appointment (edit),
+broadcast (invite interpreters), update_invoice_rate (billing) and, for a visit
+entered afterwards, complete, set_tags and upload_signature. All of them go
+through _write, and nothing else does. Everything else reads, including the
+searches that are sent as POST.
 
 Dry run: with IRCO_TOOLS_DRY_RUN set (or dry_run=True), _write sends nothing.
 It keeps what would have been sent and answers as Boostlingo answers a success,
@@ -23,6 +25,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
+
+from core.ids import ADD_INTERPRETERS, MARK_COMPLETED, SIGNATURE_FILE
 
 TIMEOUT = 30  # seconds
 DICTIONARY_MAX_AGE = 6 * 3600  # re-read lookup lists (languages etc.) every 6 hours
@@ -405,7 +409,8 @@ class Boostlingo:
     # --- editing an existing appointment ------------------------------------------------
     # Boostlingo's Update Appointment form loads GET appointment-edit?appointmentId=… and posts a trimmed
     # copy of it back (posting the loaded object as it is gets a bare HTTP 500). The shape below is the
-    # form's, taken from captured saves; interpreters and invitees are untouched by it.
+    # form's, taken from captured saves (checked again 2026-12-17 against the form's own Update on test bookings:
+    # output/edit-capture). Interpreters are untouched by it; the invite list is sent back as it stands.
 
     EDIT_TOP = ["id", "parentAppointmentId", "appointmentStateId", "clientAccountId", "clientCompanyId", "suggestedClientPriorityId",
                 "suggestedInterpreterPriorityId", "fieldData", "subject", "description", "notes", "recordId", "genderPreferenceId",
@@ -460,7 +465,8 @@ class Boostlingo:
             "invoiceBillablePartyId": m.get("invoiceBillablePartyId") if m.get("invoiceBillablePartyId") is not None else 0,
             "suggestedClientPriorityId": suggested.get("item1"), "suggestedInterpreterPriorityId": suggested.get("item2"),
             "clientPriorityChangedManually": False, "interpreterPriorityChangedManually": False,
-            "assignmentDate": m.get("startTime"), "startTime": ms(m.get("startTime")),
+            # assignmentDate is the start the appointment was loaded with, even when the start changes (as the form sends it)
+            "assignmentDate": model.get("startTime"), "startTime": ms(m.get("startTime")),
             "location": {**{k: loc.get(k) for k in self.EDIT_LOCATION}, "saveCompanyLocation": False,
                          "companyAccountLocationName": loc.get("companyAccountLocationName") or ""} if loc else None,
             "consumer": {**{k: cons.get(k) for k in self.EDIT_CONSUMER}, "birthDate": ms(cons.get("birthDate"))} if cons else None,
@@ -468,7 +474,11 @@ class Boostlingo:
                                                                   "recurrenceAppointmentsNumber": 1, "daysOfWeek": None, "dayOfMonth": None,
                                                                   "weekOfMonth": None},
             "rateSettings": {k: rates.get(k) for k in self.EDIT_RATES} if rates else None,
-            "overrideWorkflow": False, "invitees": [], "qualificationRequirementsBaseRevision": None,
+            # the invite list goes back as it stands (posting none would empty it), each invitee as the form sends one
+            "overrideWorkflow": False, "invitees": [{"id": i.get("id"), "name": i.get("name"), "email": i.get("email") or "", "phone": i.get("phone"),
+                                                     "invitedDate": None, "attended": bool(i.get("attended"))}
+                                                    for i in m.get("invitees") or [] if isinstance(i, dict)],
+            "qualificationRequirementsBaseRevision": None,
             "changedProperties": None, "changedCustomFieldIds": None,
         })
         return body
@@ -503,16 +513,57 @@ class Boostlingo:
         POST appointment/action with action 2 (InterpretersAssigned) and the interpreter ids.
         Returns (HTTP status, body) like save_appointment."""
         return self._write("/api/web/appointment/action", {
-            "appointmentId": int(appointment_id), "action": 2, "actionInterpreterIds": [int(i) for i in interpreter_ids]})
+            "appointmentId": int(appointment_id), "action": ADD_INTERPRETERS, "actionInterpreterIds": [int(i) for i in interpreter_ids]})
 
-    def _write(self, path: str, payload: dict) -> tuple[int, object]:
-        """The one place a write to Boostlingo is sent from. Returns (HTTP status, body)."""
+    # --- a visit entered afterwards (walk-in forms): Completed, its tags, the signed sheet -------------------
+    # What Boostlingo's own pages send, recorded 2026-12-22. On an appointment in the past, broadcast() above puts the
+    # interpreter on it at once (Confirmed), so that step needs no method of its own.
+
+    def tags(self, account_id: int | None = None) -> list[dict]:
+        """The tags an appointment may carry, as Boostlingo's tag picker lists them: [{"id", "name", ...}]. With an
+        account, the ones offered on that account's appointments."""
+        q = {"includeDeleted": False, "isTraining": False}
+        if account_id:
+            q = {"companyAccountId": int(account_id), **q}
+        found = self._request("GET", "/api/web/appointment/tags", q=q) or {}
+        return [t for t in (found.get("items") if isinstance(found, dict) else None) or [] if isinstance(t, dict) and t.get("id")]
+
+    def files(self, appointment_id: int) -> list[dict]:
+        """The files on an appointment: [{"id", "name", "filename", "fileType", "dateCreated", ...}]."""
+        found = self._request("GET", f"/api/web/appointment/files/{int(appointment_id)}") or {}
+        return [f for f in (found.get("files") if isinstance(found, dict) else None) or [] if isinstance(f, dict)]
+
+    def complete(self, appointment_id: int) -> tuple[int, object]:
+        """Mark an appointment Completed, as its page's Completed action does: POST appointment/action with action 38
+        and no interpreters. Returns (HTTP status, body)."""
+        return self._write("/api/web/appointment/action", {
+            "appointmentId": int(appointment_id), "action": MARK_COMPLETED, "actionInterpreterIds": None})
+
+    def set_tags(self, appointment_id: int, tag_ids: list[int]) -> tuple[int, object]:
+        """Give an appointment these tags, as its tag picker does: POST appointment/tags with the whole list it should
+        carry (send the ones it already has along). Returns (HTTP status, body)."""
+        return self._write("/api/web/appointment/tags", {
+            "appointmentId": int(appointment_id), "appointmentTagIds": [int(i) for i in tag_ids], "isTraining": False})
+
+    def upload_signature(self, appointment_id: int, filename: str, data: bytes, content_type: str = "") -> tuple[int, object]:
+        """Put a signed sheet on an appointment, as its Signature upload does: POST appointment/file, a form with the
+        file, the appointment's id and file type 2. The file keeps the name given here. Returns (HTTP status, body)."""
+        return self._write("/api/web/appointment/file", {"appointmentId": int(appointment_id), "fileType": SIGNATURE_FILE},
+                           file=(str(filename), bytes(data), content_type or "application/octet-stream"))
+
+    def _write(self, path: str, payload: dict, file: tuple[str, bytes, str] | None = None) -> tuple[int, object]:
+        """The one place a write to Boostlingo is sent from. Returns (HTTP status, body). With `file` (name, bytes,
+        content type) the payload goes as a form beside the file, as a browser's upload does; otherwise as JSON."""
         if self.dry_run:
-            return self._dry_write(path, payload)
+            return self._dry_write(path, payload, file)
         for attempt in (1, 2):
             try:
-                resp = requests.post(f"{self.base_url}{path}", json=payload,
-                                     headers={"Authorization": f"Bearer {self._token_now()}"}, timeout=60)
+                if file:
+                    resp = requests.post(f"{self.base_url}{path}", data={k: str(v) for k, v in (payload or {}).items()},
+                                         files={"file": file}, headers={"Authorization": f"Bearer {self._token_now()}"}, timeout=180)
+                else:
+                    resp = requests.post(f"{self.base_url}{path}", json=payload,
+                                         headers={"Authorization": f"Bearer {self._token_now()}"}, timeout=60)
             except requests.RequestException as exc:
                 raise BoostlingoError(f"Couldn't reach Boostlingo ({type(exc).__name__}).")
             if resp.status_code == 401 and attempt == 1:
@@ -525,15 +576,18 @@ class Boostlingo:
             return resp.status_code, body
         raise BoostlingoError("Boostlingo kept refusing the sign-in token.")
 
-    def _dry_write(self, path: str, payload: dict) -> tuple[int, object]:
+    def _dry_write(self, path: str, payload: dict, file: tuple[str, bytes, str] | None = None) -> tuple[int, object]:
         """A write in a dry run: nothing is sent and nobody is signed in. The write is kept in dry_writes, and
         in the dry_log file when there is one, and answered as Boostlingo answers a success. A new appointment
         gets an id below zero and a number starting with DRY, which no real appointment has, so nothing done
-        with it afterwards can land on a real one (_request refuses to ask Boostlingo about such an id)."""
+        with it afterwards can land on a real one (_request refuses to ask Boostlingo about such an id). Of a file,
+        only its name, size and type are kept, never what is in it."""
         with self._dry_lock:
             self._dry_count += 1
             n = self._dry_count
             entry = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "n": n, "path": path, "payload": payload}
+            if file:
+                entry["file"] = {"name": file[0], "size": len(file[1]), "type": file[2]}
             self.dry_writes.append(entry)
             if self.dry_log:
                 try:

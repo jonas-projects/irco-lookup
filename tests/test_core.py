@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from core import ids, store
-from core.text import address_tokens, is_sign_language, name_tokens, text
+from core.text import address_tokens, first_name_fit, is_sign_language, name_tokens, text
 from core.timefmt import PACIFIC, clock, fmt_duration, fmt_time, parse_utc, zone
 
 
@@ -55,6 +55,16 @@ def test_names_and_addresses_compare_without_accents_or_spelling():
     assert address_tokens("100 Example Street, Portland, OR 97201, USA") == ["100", "example", "st", "portland", "or", "97201"]
     assert address_tokens("100 Example St.") == ["100", "example", "st"]
     assert address_tokens("") == [] and address_tokens(None) == []
+
+
+@pytest.mark.parametrize("one, other, fit", [
+    ("Ana Maria", "ANAMARIA", 2), ("Ana-María", "ana maria", 2), ("Sam", "SAM", 2),          # the same letters
+    ("Ana Maria", "ANA M", 1), ("Ana", "Ana Maria", 1), ("ALEX JAMIE", "Alex", 1),             # a middle name left out, or only its initial
+    ("Sam", "Pam", 0), ("Ana Maria", "Ana Elena", 0), ("Alex", "Alexander", 0),               # another name, however close
+    ("A", "Ana", 0), ("", "Ana", 0), ("Ana", "", 0),
+])
+def test_how_well_two_first_names_fit_one_person(one, other, fit):
+    assert first_name_fit(one, other) == first_name_fit(other, one) == fit
 
 
 @pytest.mark.parametrize("name, sign", [("American Sign Language (ASL)", True), ("Certified Deaf Interpreter (CDI)", True), ("asl", True),
@@ -340,3 +350,28 @@ def test_the_call_line_with_two_numbers_or_none():
     from core.text import call_line
     assert call_line("503-555-0101 or 971-555-0102") == "Interpreter please call requester at 503-555-0101 or 971-555-0102 upon start time"
     assert call_line("see email") == "" and call_line("") == "" and call_line(None) == ""
+
+
+# --- store: a file Windows will not let go of for a moment ---------------------------------------------------
+
+def test_a_replace_windows_refuses_for_a_moment_is_tried_again(tmp_path, monkeypatch):
+    from pathlib import Path
+    from core import store
+    monkeypatch.setattr(store, "REPLACE_WAITS", (0, 0, 0))
+    real, refusals = Path.replace, {"left": 2}
+
+    def replace(self, target):
+        if refusals["left"]:
+            refusals["left"] -= 1
+            raise PermissionError(13, "Access is denied")
+        return real(self, target)
+    monkeypatch.setattr(Path, "replace", replace)
+    store.write_json(tmp_path / "kept.json", {"n": 1})
+    assert store.read_dict(tmp_path / "kept.json") == {"n": 1} and refusals["left"] == 0
+
+    refusals["left"] = 99                                   # it never lets go: the error comes through, the old file stays
+    import pytest
+    with pytest.raises(PermissionError):
+        store.write_json(tmp_path / "kept.json", {"n": 2})
+    assert store.read_dict(tmp_path / "kept.json") == {"n": 1}
+

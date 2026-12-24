@@ -18,9 +18,10 @@ These come before everything else.
 1. **Never write to Boostlingo while developing or testing unless the user tells you to in this
    conversation, for that action.** A write is a create, an edit or a broadcast. In a browser that
    means: never press Save, Create, Broadcast, Send now, Apply, Edit followed by Save, "Yes, ..." or
-   "Create anyway" on the real app (port 8765). In code it means: never POST to `/new/save`, `/save`,
-   `/saved/*`, `/broadcasts/*`, `/lookup/billing` or `/mchd/save` there, and never call `save_appointment`,
-   `update_appointment`, `broadcast` or `update_invoice_rate` on a client that is not dry.
+   "Create anyway" on the real app (port 8765), nor "Continue" on Walk-in forms. In code it means: never POST to `/new/save`, `/save`,
+   `/saved/*`, `/broadcasts/*`, `/lookup/billing`, `/mchd/save`, `/walkin/create` or `/walkin/continue` there, and never call `save_appointment`,
+   `update_appointment`, `broadcast`, `update_invoice_rate`, `complete`, `set_tags` or `upload_signature` on a
+   client that is not dry.
 2. **Work in the development copy, and check that it is dry.** Start it with the `irco-lookup-preview`
    entry (or the command in the README's "Working on the code"). It sets `IRCO_TOOLS_DRY_RUN=1`,
    `IRCO_TOOLS_NO_SCHEDULER=1` and its own `IRCO_TOOLS_HOME` (`output/dev-home`). Before exercising a
@@ -33,6 +34,9 @@ These come before everything else.
    `create_app()` starts nothing; never call `start_jobs()` from a test or a script.
 4. **Leave HealthTrio alone.** Do not start an MCHD coverage check or an OHP check, and do not sign
    in. The header pill's own status check is fine.
+   The one exception: the intake skill runs `intake.py --coverage` on a real request, a read-only
+   lookup through the sign-in the user already has in the running app. Never run it while developing
+   or testing, and never start the app or open the HealthTrio window for it.
 5. **No personal data in the repository.** No names, phone numbers, birth dates, MRNs, member IDs or
    email addresses of clients, patients, requesters or interpreters in code, fixtures, golden files,
    documents, screenshots or commit messages. Files in `~/.irco-tools` and `output/` hold such data:
@@ -51,7 +55,7 @@ These come before everything else.
 - The two paste formats of the New appointment page: the request block of
   `.claude/skills/interpreter-request-intake/SKILL.md` and a copied payload. Parsed by `paste.py`
   and `intake.build`; pinned by `tests/test_new_appointment.py`.
-- `intake.py`'s command line (`--account-info`, `--travel`), which the skill runs and reads.
+- `intake.py`'s command line (`--account-info`, `--travel`, `--interpreter`, `--coverage`), which the skill runs and reads.
 - The files in `~/.irco-tools` (`saved.jsonl`, `broadcasts.json`, `groups.json`, `watches.json`, `ohp-check/`):
   names and formats.
 - The copy box of `NUMBER MM/DD/YYYY` lines after a save.
@@ -108,7 +112,7 @@ What the shared layer holds, so nothing is written a second time:
 - `core/timefmt.py`: `parse_utc`, `zone`, `PACIFIC`, `clock` (`7:25 AM`), `day_label`, `fmt_time`,
   `fmt_duration`. Never write `strftime("%I:%M %p")` or `"America/Los_Angeles"` again.
 - `core/text.py`: `text` (a Boostlingo value as text), `plural`, `name_tokens`, `address_tokens`,
-  `is_sign_language`.
+  `is_sign_language`, `first_name_fit` (whether two first names are one person's).
 - `core/ids.py`: Boostlingo's appointment states, history events and translation types by name.
 - `core/store.py`: JSON files replaced in one step, and files of one JSON object per line.
 - `core/audit.py`: `log_lookup`. `core/web.py`: `same_origin_only`. `core/jinja.py`: the template
@@ -125,10 +129,11 @@ Rules:
 - `boostlingo.py` is the only module that makes HTTP calls to Boostlingo. Never call `_request`
   from outside the class; add a method (`appointment(id)` and `appointments_by_id(ids)` exist).
 - Every write goes through `Boostlingo._write`, which is where the dry run stops it. Never send a
-  write any other way. Its four callers (`save_appointment`, `update_appointment`, `broadcast`, `update_invoice_rate`)
-  are called only from `appointments/writes.py`, and from `appointments/groups.py` for a group's offer
-  to one interpreter. A page that writes calls `save_all`, `send_broadcast`, `broadcast_if_new`,
-  `edit_fields`, `edit_unit` or `short_call_billing` from `appointments/writes.py`.
+  write any other way. Its callers (`save_appointment`, `update_appointment`, `broadcast`, `update_invoice_rate`, and
+  for a visit entered afterwards `complete`, `set_tags`, `upload_signature`) are called only from
+  `appointments/writes.py`, and from `appointments/groups.py` for a group's offer to one interpreter. A page that
+  writes calls `save_all`, `send_broadcast`, `broadcast_if_new`, `edit_fields`, `edit_unit` or `short_call_billing`
+  from `appointments/writes.py`; a walk-in sheet's five steps are run by `run` in `appointments/walkins.py`.
 - Nothing connects or starts a thread at import. Timers start in `app.start_jobs()`: the ones in
   `appointments/jobs.py`, and a page's own if its module has a `start_jobs()`.
 - An `os.environ` read belongs in `settings.py`. (A few remain elsewhere: the Intake page's own

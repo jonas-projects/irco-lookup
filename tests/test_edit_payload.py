@@ -139,3 +139,16 @@ def test_update_appointment_posts_the_body_to_the_forms_address(boostlingo, mode
     body = boostlingo.edit_payload(model, subject="A new subject")
     boostlingo.update_appointment(body)
     assert boostlingo.writes == [(Boostlingo.SAVE_PATH, body)]
+
+
+def test_the_invite_list_goes_back_as_it_stands(boostlingo, model):
+    """Posting an empty list empties it (seen on a test booking, 2026-12-17); the form sends each invitee back."""
+    model["invitees"] = [{"id": 9001, "name": "Test Invitee", "email": None, "phone": "+15035550102", "attended": False,
+                          "invitedDate": "2030-01-01T00:00:00Z"}]
+    assert boostlingo.edit_payload(model, subject="New")["invitees"] == [
+        {"id": 9001, "name": "Test Invitee", "email": "", "phone": "+15035550102", "invitedDate": None, "attended": False}]
+
+
+def test_a_new_start_keeps_the_assignment_date_it_was_loaded_with(boostlingo, model):
+    body = boostlingo.edit_payload(model, startTime="2030-01-07T19:00:00Z")
+    assert body["startTime"] == "2030-01-07T19:00:00.000Z" and body["assignmentDate"] == "2030-01-07T17:30:00Z"

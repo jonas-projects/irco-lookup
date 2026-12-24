@@ -164,3 +164,29 @@ def find_mrn_duplicates(items: list[tuple[dict, str, str]]) -> list[dict]:
         if matches:
             groups.append({"label": label, "day": f"{local_day:%a}, {local_day:%b} {local_day.day}", "matches": matches})
     return groups
+
+
+def same_day_bookings(day, tz, first: str, last: str) -> list[dict]:
+    """A person's other bookings on one day (in the zone `tz`), on any account and at any time: what a sheet for a visit
+    that has already happened is checked against. The day's list carries the consumer's name and nothing else of them, so the match is by
+    name: every word of the first and the last name, in any order. Canceled ones are left out."""
+    wanted = set(re.sub(r"[^a-z ]", " ", unicodedata.normalize("NFKD", f"{first} {last}").encode("ascii", "ignore").decode().lower()).split())
+    if not wanted or not day:
+        return []
+    day_start = datetime.combine(day, datetime.min.time(), tzinfo=tz)
+    rows = services.client.appointments_between(day_start.astimezone(timezone.utc).isoformat(),
+                                                (day_start + timedelta(days=1)).astimezone(timezone.utc).isoformat())
+    dicts = services.client.dictionaries()
+    found = []
+    for r in rows:
+        start = parse_utc(r.get("startTime"))
+        if r.get("state") == CANCELED or not start or start.astimezone(tz).date() != day:
+            continue
+        if not wanted <= set(consumer_key(r).split()):
+            continue
+        s = summarize(r, dicts)
+        found.append({"id": r.get("id"), "number": s["number"], "time": s["time"], "end_time": s["end_time"], "language": s["language_to"],
+                      "account": s["account"], "status": s["status"], "state": r.get("state"), "subject": s["subject"],
+                      "assigned": [a for a, _ in s["assigned"]], "boostlingo_url": s["boostlingo_url"]})
+    return sorted(found, key=lambda m: m["time"])
+

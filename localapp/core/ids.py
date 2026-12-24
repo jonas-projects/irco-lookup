@@ -26,6 +26,14 @@ APPOINTMENT_CHANGED, OPPORTUNITY_LOST = 51, 52
 FILLED_EVENTS = {ACCEPTED, SCHEDULED_WITH, SCHEDULED_WITH_ALSO, ACCEPTED_ON_BEHALF}   # an interpreter is on it
 DROPPED_EVENTS = {PARTICIPATION_CANCELED, UNASSIGNED, REMOVED}                         # an interpreter came off it
 
+# --- What is done to an appointment (action in POST appointment/action; the record's own actions list names them) ---
+ADD_INTERPRETERS, MARK_COMPLETED = 2, 38     # "Add": offered to them, or on a past appointment put on it at once; "Completed"
+CONFIRMED_ON_IT = 5                          # an interpreter's status.id on an appointment once they are confirmed
+
+# --- An appointment's files (fileType in POST appointment/file) and what its history says of them --------
+SIGNATURE_FILE = 2                           # the signed sheet: it is listed as "Signature" and sets the record's signed
+SIGNATURE_UPLOADED = 55                      # history event: "... has uploaded the signature."
+
 # --- Translation types (translationTypeId): how the interpreter joins --------------------------------
 ONSITE_CONSECUTIVE, VIDEO, PHONE, ONSITE_SIMULTANEOUS, ONSITE_WHISPER = 1, 2, 3, 4, 5
 VIDEO_ON_DEMAND, PHONE_ON_DEMAND, ONSITE, THIRD_PARTY, AI_ON_DEMAND = 6, 7, 8, 9, 10

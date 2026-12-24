@@ -15,7 +15,9 @@ Any watch may carry `remind_at` (UTC): if its event has not come by then, it fir
 note. A "reminder" watch has nothing else, and fires at that time whatever became of the appointment.
 
 `purpose` says why it is watched and so what the page offers once it fires: "scheduling_call" (email the interpreter
-the call's details, set their pay to 15 minutes) or "" (the event alone, with the `note` given when it was added).
+the call's details, set their pay to 15 minutes), "odds_form" (a reminder the business day before an ODHS ODDS booking:
+email the interpreter who confirmed the ODDS form; see odds_watch) or "" (the event alone, with the `note` given when it
+was added).
 A watch is "watching", then "fired" (waiting for the scheduler), then "done"; or "ended" when the appointment is over
 without the event, or "stopped" by hand.
 """
@@ -32,7 +34,7 @@ from appointments.view import name_of, state_names
 from core.ids import BROADCASTED, CANCELED, CONFIRM, DRAFT_APPROVAL, IN_PROGRESS, NEW, SCHEDULED
 from core.store import read_list, write_json
 from core.text import is_scheduling_call, text
-from core.timefmt import fmt_time, parse_utc, zone
+from core.timefmt import DAY_TZ, fmt_time, parse_utc, zone
 import services
 import settings
 
@@ -43,7 +45,10 @@ KINDS = {   # what is watched for: the page's words for it
     "changed": "its status changes",
     "reminder": "nothing: just remind me at the time below",
 }
-PURPOSES = {"scheduling_call": "Scheduling call: email the interpreter the details, set their pay to 15 min"}
+PURPOSES = {"scheduling_call": "Scheduling call: email the interpreter the details, set their pay to 15 min",
+            "odds_form": "ODDS form: email it to the interpreter the business day before"}
+PURPOSE_LABELS = {"scheduling_call": "Scheduling call", "odds_form": "ODDS form"}   # the pill on Needs you
+ODDS_REMIND_HOUR = 9    # an ODDS form reminder comes up at 9:00 AM Pacific the business day before the booking
 DEFAULT_UNFILLED_HOURS = 24
 OPEN_STATES = {DRAFT_APPROVAL, NEW, BROADCASTED, CONFIRM}      # nobody has it yet
 KEEP_SETTLED_DAYS = 14                                          # settled watches stay listed this long
@@ -118,6 +123,27 @@ def add_watch(appointment: dict, kind: str, purpose: str = "", note: str = "", h
     return item
 
 
+def odds_remind_at(start: datetime | None, now: datetime | None = None) -> str:
+    """When an ODDS form reminder comes up: ODDS_REMIND_HOUR (Pacific) on the last weekday before the booking's day,
+    or now when that has passed (a booking for today or the next morning). A UTC "...Z" time."""
+    now = now or datetime.now(timezone.utc)
+    if not start:
+        return now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    day = start.astimezone(DAY_TZ).date() - timedelta(days=1)
+    while day.weekday() >= 5:   # Saturday, Sunday: the Friday before
+        day -= timedelta(days=1)
+    at = datetime(day.year, day.month, day.day, ODDS_REMIND_HOUR, tzinfo=DAY_TZ).astimezone(timezone.utc)
+    return max(at, now).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def odds_watch(appointment: dict) -> dict:
+    """Watch an ODHS ODDS booking (checks.is_odds_account) for its ODDS form: a reminder the business day before, which
+    then names the interpreter who confirmed and drafts the email (odds_email). Ends by itself if it is canceled."""
+    return add_watch(appointment, "reminder", purpose="odds_form",
+                     note="ODHS ODDS booking: email the ODDS form to the interpreter who confirmed.",
+                     remind_at=odds_remind_at(parse_utc(appointment.get("startTime"))))
+
+
 def settle(watch_id: str, status: str) -> dict | None:
     """Mark a watch done (what it called for was done) or stopped (no longer wanted). Returns it, or None."""
     if status not in ("done", "stopped"):
@@ -181,6 +207,16 @@ def _event(watch: dict, row: dict | None, now: datetime, names: dict | None = No
     remind = parse_utc(watch.get("remind_at"))
     due = bool(remind and remind <= now)
     where = f" It is {_state_name(row.get('state'), names)} now." if row else ""
+    if watch.get("purpose") == "odds_form":   # the day before: who to send the ODDS form to
+        if row is None or row.get("state") == CANCELED:
+            return "ended", {"text": "Canceled, so no ODDS form to send." if row else "Boostlingo no longer lists the appointment (deleted?)."}
+        if not due:
+            return None
+        who = _confirmed_by(row)
+        start = parse_utc(row.get("startTime") or watch.get("start"))
+        when = f" It starts {fmt_time(start, zone(row.get('timezone')))}." if start else ""
+        return "fired", ({"text": f"Email {who['name'] or 'the interpreter'} the ODDS form.{when}", "interpreter": who, "reminder": True} if who else
+                         {"text": f"ODDS form: nobody has confirmed yet.{when} Remind yourself again, or email it to whoever takes it.", "reminder": True})
     if kind == "reminder":
         return ("fired", {"text": "Your reminder." + where, "reminder": True}) if due else None
     if row is None:
@@ -281,3 +317,28 @@ def interpreter_email(watch: dict) -> dict:
             + (details + "\n\n" if details else "")
             + "Thank you,")
     return {"to": who.get("email") or "", "subject": f"Scheduling call {number}: details for the call to the family", "body": body}
+
+
+def odds_email(watch: dict) -> dict:
+    """The email that sends the interpreter who confirmed an ODHS ODDS booking its ODDS form: {"to", "subject", "body",
+    "attach": True}. The form itself is attached in the mail window."""
+    who = (watch.get("event") or {}).get("interpreter") or {}
+    first = (str(who.get("name") or "").split() or [""])[0]
+    number = watch.get("number") or ""
+    when = watch["when"].replace(" · ", " at ") if watch.get("when") else ""
+    body = (f"{'Hi ' + first if first else 'Hello'},\n\n"
+            f"Thank you for accepting appointment {number}{' on ' + when if when else ''} for {watch.get('account') or 'ODHS ODDS'}. "
+            "Attached is the ODDS form for this appointment.\n\n"
+            "Thank you,")
+    return {"to": who.get("email") or "", "subject": f"ODDS form for appointment {number}" + (f", {when}" if when else ""), "body": body, "attach": True}
+
+
+def follow_up_email(watch: dict) -> dict | None:
+    """The email a fired watch drafts for the interpreter who confirmed, by its purpose; None when it drafts none."""
+    if watch.get("status") != "fired":
+        return None
+    if watch.get("purpose") == "scheduling_call":
+        return interpreter_email(watch)
+    if watch.get("purpose") == "odds_form" and (watch.get("event") or {}).get("interpreter"):
+        return odds_email(watch)
+    return None

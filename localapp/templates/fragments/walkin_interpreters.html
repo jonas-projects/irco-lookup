@@ -1,0 +1,4 @@
+{#- What the Interpreter box offers (static/js/combo.js reads it): Boostlingo's interpreters, those it lists for the
+    sheet's language first. Drawn again by the server when the language changes. -#}
+{% for p in people.people %}<option value="{{ p.name }}" data-id="{{ p.id }}"{% if people.language %} data-group="{{ ('Listed for ' ~ people.language) if p.speaks else 'Everyone else' }}"{% endif %}></option>
+{% endfor %}

@@ -23,7 +23,7 @@ def codes(issues: list[dict]) -> set[str]:
 def booking(**changes) -> list[dict]:
     """An onsite booking with nothing wrong with it, changed as the case says."""
     base = dict(start=at(10), end=at(11), translation_type_id=1, subject="In person at Example Program Office for a meeting",
-                description="Requester: Requester One 503-555-0101", notes="", address="100 Example St, Portland, OR 97201",
+                description="Requester: Requester One 503-555-0101", address="100 Example St, Portland, OR 97201",
                 account="Example School Program", copies=1)
     return checks.check_booking(**{**base, **changes})
 
@@ -53,6 +53,23 @@ def test_a_plain_booking_raises_nothing():
 ])
 def test_time_checks(changes, expected):
     assert codes(booking(**changes)) == expected
+
+
+@pytest.mark.parametrize("account, odds", [
+    ("ODHS Developmental Disabilities (ODDS) (submit NTP)", True), ("ODHS ODDS Stabilization & Crisis Unit (SACU)", True),
+    ("ODHS Office of Developmental Disability Services", True), ("ODHS Child Welfare (CW)", False),
+    ("ODHS Oregon Home Care Commission (OHCC)", False), ("Clackco Developmental Disabilities", False),
+])
+def test_only_odhs_odds_accounts_need_the_odds_form(account, odds):
+    assert checks.is_odds_account(account) is odds
+
+
+def test_an_odds_form_note_on_another_odhs_division_is_flagged():
+    note = "ODHS ODDS Form Required (ILB will email)"
+    flagged = checks.check_details(notes=note, account="ODHS Child Welfare (CW)")
+    assert [i["code"] for i in flagged] == ["odds_form_not_needed"] and "isn't ODHS ODDS" in flagged[0]["text"]
+    assert checks.check_details(notes=note, account="ODHS Developmental Disabilities (ODDS) (submit NTP)") == []
+    assert checks.check_details(description="Bring the intake form", account="ODHS Child Welfare (CW)") == []
 
 
 def test_a_short_scheduling_call_for_the_early_childhood_program_is_the_one_exception():

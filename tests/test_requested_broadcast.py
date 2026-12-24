@@ -383,6 +383,202 @@ def test_a_queued_broadcast_with_a_preferred_gender_says_who_has_it_first():
                     "(see Broadcasts in the header).")
 
 
+# --- a placeholder (On-demand Reservations) is invited only when asked for in full -------------------------
+
+PLACEHOLDER = {"id": 19, "requiredName": "On-demand Interpreter Reservations", "blacklisted": False, "whitelisted": False, "unavailable": False}
+
+
+def roster(boostlingo, items):
+    boostlingo.answer("GET", "/api/web/appointment/interpreters", lambda q, body: {"items": [dict(i) for i in items]})
+
+
+def test_the_placeholder_is_left_out_of_a_broadcast_to_everyone(appointment, boostlingo):
+    from appointments.writes import send_broadcast
+    roster(boostlingo, ROSTER + [PLACEHOLDER])
+    res = send_broadcast(800001)
+    assert res["ok"] and invited(boostlingo) == [[11, 12, 14]] and "only_placeholder" not in res
+    assert res["said"] == "Broadcast to 3 interpreters (1 banned skipped, 1 with a conflict at that time).", "nothing to flag while others are eligible"
+
+
+@pytest.mark.parametrize("others", [
+    [ROSTER[2]],                                                   # the only other one is banned
+    [{**PLACEHOLDER, "whitelisted": True}] + ROSTER,               # a broadcast-only rule naming the placeholder alone: never everyone instead
+])
+def test_when_the_placeholder_is_all_there_is_nobody_is_invited_and_it_is_flagged(appointment, boostlingo, others):
+    from appointments.writes import send_broadcast
+    roster(boostlingo, others if others[0]["id"] == 19 else [PLACEHOLDER] + others)
+    res = send_broadcast(800001)
+    assert not res["ok"] and invited(boostlingo) == [] and res["only_placeholder"] == ["On-demand Interpreter Reservations"]
+    assert res["said"].startswith("Nobody is eligible but On-demand Interpreter Reservations, a placeholder that is never broadcast to without your say")
+
+
+def test_the_placeholder_is_invited_when_requested_by_its_full_name_only(appointment, boostlingo):
+    from appointments.writes import send_broadcast
+    roster(boostlingo, ROSTER + [PLACEHOLDER])
+    for asked in ("Reservations", "On demand reservation", "On-Demand"):
+        res = send_broadcast(800001, asked, "only")
+        assert not res["ok"] and invited(boostlingo) == [], f"{asked!r} must not find the placeholder"
+    res = send_broadcast(800001, "on-demand reservations", "only")
+    assert res["ok"] and invited(boostlingo) == [[19]], "the name schedulers use for it"
+    assert send_broadcast(800001, "On-Demand Interpreter Reservations", "only")["ok"] and invited(boostlingo)[-1] == [19], "and Boostlingo's"
+    stale = send_broadcast(800001, "Sam Sample", "only", requested_ids="11,19")
+    assert invited(boostlingo)[-1] == [11] and stale["unmatched"] == ["On-demand Interpreter Reservations"], "a picked id is not a way round it"
+
+
+def test_the_placeholder_is_known_by_its_id_should_boostlingo_rename_it(appointment, boostlingo):
+    from appointments.writes import send_broadcast
+    from interpreter_names import PLACEHOLDER_IDS
+    renamed = {**PLACEHOLDER, "id": next(iter(PLACEHOLDER_IDS)), "requiredName": "Reservation Line"}
+    roster(boostlingo, ROSTER + [renamed])
+    assert send_broadcast(800001)["ok"] and invited(boostlingo) == [[11, 12, 14]]
+
+
+def test_the_rest_after_a_requested_interpreter_flags_a_placeholder_left_alone(appointment, boostlingo):
+    from appointments.writes import send_broadcast
+    roster(boostlingo, [ROSTER[0], PLACEHOLDER])
+    appointment["startTime"] = future(1)                                  # too soon to wait: the rest go at once
+    res = send_broadcast(800001, "Sam Sample", "first")
+    assert invited(boostlingo) == [[11]] and res["rest"]["only_placeholder"] == ["On-demand Interpreter Reservations"]
+    assert "Nobody else is eligible but On-demand Interpreter Reservations" in res["said"]
+
+
+def test_the_picker_offers_the_placeholder_only_to_its_full_name(boostlingo, web):
+    boostlingo.answer("GET", "/api/web/account/data", {"companyAccountId": 9100, "userAccountId": 1})
+    boostlingo.answer("GET", "/api/web/company-users/users/9100", {"items": [{"id": 19, "requiredName": "On-demand Interpreter Reservations", "isLocked": False},
+                                                                             {"id": 11, "requiredName": "Sam Sample", "isLocked": False}], "totalPages": 1})
+    near = web.get("/new/interpreters.json", query_string={"requested": "On demand reservation"}).get_json()
+    assert near["ids"] == "" and "On-demand Interpreter Reservations" not in near["html"]
+    full = web.get("/new/interpreters.json", query_string={"requested": "On-demand Reservations"}).get_json()
+    assert full["ids"] == "19"
+
+
+def test_a_group_whose_first_went_to_the_placeholder_is_not_offered_to_it(appointment, boostlingo):
+    from appointments.groups import read_groups, run_groups, write_groups
+    from core.ids import NEW, SCHEDULED
+    roster(boostlingo, ROSTER + [PLACEHOLDER])
+    boostlingo.answer("POST", "/api/web/appointment/appointments", {"appointments": [
+        {"id": 800001, "state": SCHEDULED, "interpreters": [{"id": 19, "name": "On-demand Interpreter Reservations", "status": {"name": "Confirmed"}}]},
+        {"id": 800002, "state": NEW, "interpreters": []}]})
+    write_groups([{"id": "g1", "label": "made up", "status": "waiting", "until": future(1), "interpreter": None,
+                   "first": {"id": 800001, "number": "", "label": "first"}, "rest": [{"id": 800002, "number": "", "label": "second", "status": "held"}]}])
+    run_groups()
+    assert invited(boostlingo) == [[11, 12, 14]], "the rest go to everyone, the placeholder left out"
+    g, = read_groups()
+    assert g["rest"][0]["status"] == "broadcast" and "placeholder" in g["rest"][0]["note"] and g["status"] == "done"
+
+
+# --- Don't invite: interpreters a request says must never get it ------------------------------------------
+
+def test_dont_invite_leaves_them_out_of_a_broadcast_to_everyone(appointment, boostlingo):
+    from appointments.writes import send_broadcast
+    res = send_broadcast(800001, excluded="Sam Sample", excluded_ids=[])
+    assert res["ok"] and invited(boostlingo) == [[12, 14]] and res["left_out"] == ["Sam Sample"]
+    assert "not invited, as Don't invite says: Sam Sample" in res["said"]
+
+
+def test_dont_invite_is_read_from_the_saved_record_for_every_later_broadcast(appointment, boostlingo):
+    """A broadcast from Saved, a scheduled one or the "everyone else" step reads it from saved.jsonl, close spellings too."""
+    from appointments.jobs import run_due_broadcasts
+    from appointments.saved import record_saved
+    from appointments.writes import send_broadcast
+    record_saved({"id": 800001, "number": "1000000000001", "excluded": "Robbin Exampel or Alex Example"})
+    send_broadcast(800001, "Sam Sample", "first")
+    appointment.update(appointmentStateId=3, appointmentStateName="Broadcasted", interpreters=[{"id": 11}])
+    done, = run_due_broadcasts(now=datetime.now(timezone.utc) + timedelta(hours=3, minutes=1))
+    assert invited(boostlingo) == [[11]] and done["status"] == "failed", "everyone else left is on the list (or banned): nobody more"
+    assert "Nobody else is eligible" in done["result"]["said"]
+    appointment.update(appointmentStateId=2, appointmentStateName="New", interpreters=[])
+    res = send_broadcast(800001)
+    assert invited(boostlingo)[-1] == [11] and sorted(res["left_out"]) == ["Alex Example", "Robin Example"]
+
+
+def test_a_requested_interpreter_on_the_dont_invite_list_is_not_invited(appointment, boostlingo):
+    from appointments.writes import send_broadcast
+    res = send_broadcast(800001, "Sam Sample", "only", excluded="Sam Sample", excluded_ids=[])
+    assert not res["ok"] and invited(boostlingo) == []
+
+
+def test_the_stalled_first_broadcast_check_does_not_count_the_dont_invite_list(appointment, boostlingo):
+    from appointments.saved import record_saved
+    from appointments.writes import still_to_invite
+    record_saved({"id": 800001, "excluded": "Sam Sample", "excluded_ids": "12"})
+    left = still_to_invite(dict(appointment), {"items": [dict(i) for i in ROSTER]})[0]
+    assert [i["id"] for i in left] == [14], "Sam by name, Alex by id; Pat is banned"
+
+
+def test_before_saving_the_count_leaves_out_dont_invite(similar, boostlingo):
+    from appointments.writes import preview_broadcast
+    p = preview_broadcast(PAYLOAD, excluded="Casey Example")
+    assert p["now"] == 3 and "never Casey Example, as Don't invite says" in p["said"]
+
+
+# --- before saving: about how many a broadcast would invite --------------------------------------------------
+
+PAYLOAD = {"clientCompanyId": fakes.ACCOUNT_ID, "clientCompanyName": fakes.ACCOUNT_NAME, "languageToId": 35, "translationTypeId": 1, "genderPreferenceId": 5}
+
+
+@pytest.fixture
+def similar(appointment, boostlingo):
+    """A booking like PAYLOAD in Boostlingo (1000000000001), with Casey Example on it already, so not on its roster."""
+    boostlingo.day = [fakes.list_row(800001, 1000000000001, future(-24), future(-23))]
+    appointment["interpreters"] = [{"id": 20, "name": "Casey Example", "status": {"id": 2, "name": "Invited"}}]
+    roster(boostlingo, ROSTER + [PLACEHOLDER])
+    return appointment
+
+
+def test_before_saving_the_count_comes_from_a_similar_booking(similar, boostlingo):
+    from appointments.writes import preview_broadcast
+    p = preview_broadcast(PAYLOAD)
+    assert (p["now"], p["later"], p["basis"], p["level"]) == (4, 0, "1000000000001", ""), "Sam, Alex, Robin and Casey, who is on it already"
+    assert p["said"] == ("About 4 interpreters (1 banned left out, On-demand Interpreter Reservations left out), going by 1000000000001, "
+                         "the latest booking on this account in this language and type.")
+    assert boostlingo.writes == []
+
+
+def test_before_saving_the_placeholder_on_the_booking_without_a_name_is_still_named(similar, boostlingo):
+    from appointments.writes import preview_broadcast
+    from interpreter_names import PLACEHOLDER_IDS
+    similar["interpreters"] = [{"id": next(iter(PLACEHOLDER_IDS)), "name": None}]   # how an appointment's record can list it
+    roster(boostlingo, ROSTER)
+    p = preview_broadcast(PAYLOAD)
+    assert p["now"] == 3 and "(1 banned left out, On-demand Reservations left out)" in p["said"]
+
+
+def test_before_saving_a_requested_interpreter_and_the_rest_are_counted(similar, boostlingo):
+    from appointments.writes import preview_broadcast
+    only = preview_broadcast(PAYLOAD, "Sam Sample", "only")
+    assert (only["now"], only["later"]) == (1, 0) and only["said"].startswith("Only Sam Sample (going by 1000000000001")
+    first = preview_broadcast(PAYLOAD, "Sam Sample", "first")
+    assert (first["now"], first["later"]) == (1, 3) and first["said"].startswith("Sam Sample first, then about 3 more interpreters later")
+    nobody = preview_broadcast(PAYLOAD, "Nobody Here", "only")
+    assert nobody["level"] == "warn" and nobody["now"] == 0 and "nobody would be invited" in nobody["said"]
+
+
+def test_before_saving_a_booking_only_the_placeholder_is_eligible_for_is_flagged(similar, boostlingo):
+    from appointments.writes import preview_broadcast
+    similar["interpreters"] = []
+    roster(boostlingo, [PLACEHOLDER, ROSTER[2]])
+    p = preview_broadcast(PAYLOAD)
+    assert p["level"] == "warn" and p["now"] == 0
+    assert p["said"].startswith("Nobody is eligible but On-demand Interpreter Reservations, a placeholder") and "nobody would be invited" in p["said"]
+
+
+def test_before_saving_without_a_similar_booking_the_language_list_is_said(appointment, boostlingo, people):
+    from appointments.writes import preview_broadcast
+    boostlingo.day = [fakes.list_row(800001, 1000000000001, future(-24), future(-23), translationTypeId=2)]   # another type
+    p = preview_broadcast(PAYLOAD)
+    assert p["now"] is None and "no booking in this language and type to go by" in p["said"]
+    assert "1 interpreter is listed for Spanish" in p["said"], "Robin Example alone is listed for language 35 in the fake"
+
+
+def test_before_saving_another_accounts_booking_stands_in_without_its_bans(similar, boostlingo):
+    from appointments.writes import preview_broadcast
+    boostlingo.day = [fakes.list_row(800001, 1000000000001, future(-24), future(-23), companyId=999)]   # the same language and type elsewhere
+    p = preview_broadcast(PAYLOAD)
+    assert p["now"] == 5, "that account's ban on Pat Example says nothing about this one; the placeholder is still left out"
+    assert "on another account: this account's banned interpreters and broadcast-only rule aren't known" in p["said"]
+
+
 # --- a requested interpreter picked in Boostlingo, spelling slips and all ------------------------------
 
 PEOPLE = [{"id": 11, "requiredName": "Sam Sample", "isLocked": False}, {"id": 12, "requiredName": "Alex Example", "isLocked": False},
@@ -407,6 +603,46 @@ def test_a_misspelled_name_finds_the_interpreter_by_id_and_the_broadcast_invites
 
     res = send_broadcast(800001, "Sam Sampel or Robin", "only", requested_ids=found["ids"])
     assert invited(boostlingo) == [[11, 14]] and res["names"] == ["Robin Example", "Sam Sample"] and res["unmatched"] == []
+
+
+ANAS = [{"id": 31, "name": "Ana One Example"}, {"id": 32, "name": "Ana Two Example"}, {"id": 33, "name": "Ana Three Example"}]
+
+
+@pytest.mark.parametrize("worked, picked, why", [
+    ({}, None, ""),                                                         # three Anas, nothing to go by: you choose
+    ({32: {"times": 1, "last": "Dec 3"}}, 32, "history"),                   # the only one who has worked for this requester
+    ({31: {"times": 8, "last": ""}, 32: {"times": 3, "last": ""}}, 31, "history"),   # far more of their bookings
+    ({31: {"times": 4, "last": ""}, 32: {"times": 3, "last": ""}}, None, ""),        # about as many: still yours to choose
+])
+def test_a_first_name_that_fits_several_is_settled_by_the_requesters_past_bookings(worked, picked, why):
+    import interpreter_names
+    m, = interpreter_names.match("Ana", ANAS, frozenset({31, 32, 33}), worked)
+    assert (m["picked"], m["why"]) == (picked, why)
+    if worked:
+        assert m["options"][0]["id"] == max(worked, key=lambda i: worked[i]["times"]), "the one with the most of their bookings first"
+
+
+def test_history_does_not_outweigh_a_closer_name():
+    import interpreter_names
+    m, = interpreter_names.match("Ana Two", ANAS, frozenset(), {31: {"times": 20, "last": ""}})
+    assert m["picked"] == 32 and m["why"] == "name"
+
+
+def test_the_picker_goes_by_who_worked_for_the_requester(boostlingo, web):
+    boostlingo.answer("GET", "/api/web/account/data", {"companyAccountId": 9100, "userAccountId": 1})
+    boostlingo.answer("GET", "/api/web/company-users/users/9100",
+                      {"items": [{"id": a["id"], "requiredName": a["name"], "isLocked": False} for a in ANAS], "totalPages": 1})
+    worked_by = [{"id": 32, "name": "Ana Two Example", "status": {"id": 5, "name": "Confirmed"}}]
+    boostlingo.day = [fakes.list_row(800000 + n, 1000000000000 + n, f"2026-11-{n:02d}T17:00:00Z", f"2026-11-{n:02d}T18:00:00Z",
+                                     interpreters=worked_by if n < 4 else []) for n in range(1, 6)]
+    query = {"requested": "Ana", "lang_to": "35"}
+    alone = web.get("/new/interpreters.json", query_string=query).get_json()
+    assert alone["ids"] == "", "without the requester: three Anas, yours to choose"
+    asked = web.get("/new/interpreters.json", query_string={**query, "account": fakes.ACCOUNT_ID, "requester": fakes.REQUESTER["id"]}).get_json()
+    assert asked["ids"] == "32"
+    assert "Ana Two Example · Spanish · on 3 of this requester's bookings" in asked["html"]
+    assert "\"Ana\" fits several; picked Ana Two Example, who was on 3 of this requester's bookings, the latest Tue, Nov 3" in asked["html"]
+    assert boostlingo.writes == []
 
 
 def test_a_pick_the_scheduler_made_stays_and_a_name_nobody_has_says_so(boostlingo, people, web):
@@ -444,6 +680,24 @@ def test_picks_travel_with_a_queued_broadcast_and_a_saved_record(appointment, bo
                   "subject": "Zoom | Requested: Robin", "requested": "Robin", "requested_mode": "only", "requested_ids": "14"})
     answer = web.post("/saved/broadcast", data={"id": "800001"}, headers={"Accept": "application/json"}).get_json()
     assert answer["ok"] and invited(boostlingo)[-1] == [14]
+
+
+def test_the_skills_check_settles_a_first_name_by_the_requesters_bookings(boostlingo, web, capsys):
+    import intake
+    boostlingo.answer("GET", "/api/web/account/data", {"companyAccountId": 9100, "userAccountId": 1})
+    boostlingo.answer("GET", "/api/web/company-users/users/9100",
+                      {"items": [{"id": a["id"], "requiredName": a["name"], "isLocked": False} for a in ANAS], "totalPages": 1})
+    boostlingo.day = [fakes.list_row(800000 + n, 1000000000000 + n, f"2026-11-{n:02d}T17:00:00Z", f"2026-11-{n:02d}T18:00:00Z",
+                                     interpreters=[{"id": 33, "name": "Ana Three Example", "status": {"id": 5, "name": "Confirmed"}}]) for n in (1, 2)]
+    assert intake.interpreter_info("Ana", "", boostlingo) == 1, "alone: three Anas to choose from"
+    capsys.readouterr()
+    assert intake.interpreter_info("Ana", "", boostlingo, fakes.ACCOUNT_NAME, fakes.REQUESTER["email"]) == 0
+    out = capsys.readouterr().out
+    assert "Requester: Requester One: 1 interpreter on their bookings in this account" in out
+    assert "Ana: Ana Three Example (picked: on 2 of this requester's bookings, the latest Mon, Nov 2)" in out
+    assert "  - Ana Three Example · on 2 of this requester's bookings" in out
+    assert intake.interpreter_info("Ana", "", boostlingo, fakes.ACCOUNT_NAME, "nobody@example.org") == 1
+    assert "couldn't tell who \"nobody@example.org\" is in that account" in capsys.readouterr().out
 
 
 def test_the_skill_can_ask_who_a_name_means(boostlingo, people, capsys):

@@ -57,16 +57,17 @@ def _clock(text: str) -> set[tuple[int, int]]:
 
 
 def check_booking(*, start: datetime | None, end: datetime | None, translation_type_id, subject: str = "", description: str = "",
-                  notes: str = "", address: str = "", account: str = "", copies: int | None = 1, simultaneous: bool | None = None,
+                  address: str = "", account: str = "", copies: int | None = 1, simultaneous: bool | None = None,
                   details_known: bool = True) -> list[dict]:
     """Issues with one booking. `start`/`end` are local times. `details_known` is False when only the appointment
-    list's fields are at hand (no description or PM notes), which skips the checks that need them. `copies` is
-    None when unknown (the Day view), in which case the subject is read for "(2 interpreters)" instead."""
+    list's fields are at hand (no description), which skips the checks that need it. `copies` is None when unknown
+    (the Day view), in which case the subject is read for "(2 interpreters)" instead. Only what interpreters read is
+    checked, the subject and description: the PM notes are never shown to them, so a time or a link there misleads nobody."""
     issues: list[dict] = []
     mode = mode_of(translation_type_id)
     acct = (account or "").lower()
     subj = subject or ""
-    text = " ".join(t for t in (subj, description, notes) if t)
+    text = " ".join(t for t in (subj, description) if t)
     minutes = int((end - start).total_seconds() // 60) if start and end and end > start else 0
     if simultaneous is None:
         simultaneous = translation_type_id == ids.ONSITE_SIMULTANEOUS or "simultaneous" in subj.lower()
@@ -199,6 +200,16 @@ SCHOOL = re.compile(r"school|\bsd\b|\bpps\b|district|head start", re.I)
 VENDOR = re.compile(r"propio|singing", re.I)
 PELD = re.compile(r"preschool\s*&\s*early|\bpeld\b", re.I)
 GROUP_NAMES = re.compile(r"multiple|group|various|families|students|clients|patients|declined|unknown|n/?a\b|tbd|tba|^\s*cr\s*$", re.I)
+ODDS_FORM = re.compile(r"\bODDS\b[^.\n]{0,40}\bform\b|\bform\b[^.\n]{0,20}\bODDS\b", re.I)   # "ODHS ODDS Form Required (ILB will email)"
+
+
+def is_odds_account(account) -> bool:
+    """An account of ODHS's Office of Developmental Disabilities Services (ODDS) or one of its units: the only part of
+    ODHS whose bookings need the ODDS form, which ILB emails the interpreter. Other ODHS divisions (Child Welfare, Aging
+    & People with Disabilities, the Home Care Commission...) and the counties' own developmental disability offices
+    don't."""
+    name = str(account or "").lower()
+    return name.startswith("odhs") and ("odds" in name or "developmental disabilit" in name)
 
 
 def _has_street_number(address: str) -> bool:
@@ -239,6 +250,9 @@ def check_details(*, subject: str = "", description: str = "", notes: str = "", 
         add("program_name", "note", "IRCO program booking with no project or program name; billing needs it.")
     if VENDOR.search(acct) and details_known and not PHONE.search(text):
         add("vendor_contact", "note", "Vendor request (Propio / Singing Resource): add the site name and an onsite contact number.")
+    if acct.lower().startswith("odhs") and not is_odds_account(acct) and ODDS_FORM.search(text):
+        add("odds_form_not_needed", "warn", f"{acct.strip()} isn't ODHS ODDS, and only ODDS bookings need the ODDS form. Take the ODDS form "
+                                            "note out; the requester will otherwise wait for a form nobody sends.")
     return issues
 
 

@@ -21,7 +21,6 @@ import healthtrio
 import mchd
 import newform
 from pages.table import scan_lock, TABLE_SCAN_MAX_BYTES
-from places import PlacesError
 import services
 import tablescan
 
@@ -33,31 +32,12 @@ bp = Blueprint("mchd", __name__)
 # Boostlingo. Rows live in the page; each step sends them back and gets them re-planned. Nothing is kept.
 
 MCHD_BROADCAST_GAP = timedelta(seconds=int(os.environ.get("IRCO_MCHD_BROADCAST_GAP_SECONDS") or 90))   # between a batch's broadcasts
-_clinic_places: dict[str, str] = {}
 
 
 def _mchd_dupe_label(b: dict) -> str:
     """A booking as the possible-duplicates list titles it: the interpreter's start and end (the times compared), then the visit."""
     return (f"{b['date']} {b['start']}–{b['end']} (visit {b['appt_time']}) · {b['clinic']} · {b['first']} {b['last']}"
             f" · MRN {b['mrn']} · {b['language']}")
-
-
-def _clinic_place(address: str) -> str:
-    """The address search's key for a clinic's address (looked up once, then remembered while running)."""
-    if address and address not in _clinic_places:
-        try:
-            hits = services.places.suggest(address, limit=1)
-        except PlacesError:
-            hits = []
-        _clinic_places[address] = hits[0]["key"] if hits else ""
-    return _clinic_places.get(address, "")
-
-
-def _form_options(account_id: int) -> dict[int, dict[str, int]]:
-    """The account's multiple-choice questions: field id -> option name -> option id."""
-    return {f["fieldId"]: {text(o.get("name") or o.get("value")): o["id"] for o in f.get("options") or [] if o.get("id") is not None}
-            for f in services.client.account_form(account_id).get("fields") or []
-            if f.get("fieldFormatTypeId") == newform.CUSTOM_FORMAT and f.get("options")}
 
 
 def mchd_plan(rows: list[dict]) -> list[dict]:
@@ -68,8 +48,8 @@ def mchd_plan(rows: list[dict]) -> list[dict]:
         row = {k: v for k, v in row.items() if k != "booking"} if isinstance(row, dict) else {}
         b = mchd.plan_booking(row, newform.SCHEDULER_INITIALS)
         if b["query"]:
-            query, more = mchd.resolve_ids(b["query"], langs, _clinic_place(b["query"].get("address", "")),
-                                           _form_options(b["query"]["account"]))
+            query, more = mchd.resolve_ids(b["query"], langs, mchd.clinic_place(b["query"].get("address", "")),
+                                           mchd.form_options(b["query"]["account"]))
             b["query"], b["problems"] = query, b["problems"] + more
             b["new_url"] = url_for("new.page") + "?" + urlencode(query, doseq=True)
         out.append({**row, "booking": b})
@@ -156,7 +136,7 @@ def mchd_coverage():
         return {"error": "The row has no visit date."}, 400
     try:
         cov = services.healthtrio.lookup(re.sub(r"\s", "", row.get("medicaid") or "").upper(), day, last,
-                                       mchd.parse_date(row.get("dob", "")), bool(clinic and clinic.dental))
+                                       mchd.parse_date(row.get("dob", "")), bool(clinic and clinic.dental), first_name=first)
     except healthtrio.NotSignedIn as exc:
         return {"error": str(exc), "signed_out": True}, 409
     except healthtrio.HealthTrioError as exc:
@@ -229,7 +209,7 @@ def mchd_save():
                     broadcast_at = due.strftime("%Y-%m-%dT%H:%M:%SZ")
                 slot, last_due = slot + 1, due
             got = save_all(ctx["payloads"], [label] * len(ctx["payloads"]), broadcast=bool(ctx.get("broadcast")),
-                            requested=ctx.get("requested") or "", broadcast_at=broadcast_at)
+                            requested=ctx.get("requested") or "", broadcast_at=broadcast_at, local_notes=ctx.get("local_notes") or "")
             for r in got:
                 if b["group"]:
                     r["group"] = b["group"]

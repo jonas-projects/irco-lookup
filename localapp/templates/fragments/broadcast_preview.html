@@ -1,0 +1,7 @@
+{#- Before saving: about how many interpreters the broadcast would invite (pages/new.py, broadcast_preview).
+    lines: [(label, appointments.writes.preview_broadcast(...))], one per kind of booking on the form; the label is
+    shown only when there are several. -#}
+{% from "_ui.html" import notice %}
+{% for label, p in lines %}
+{{ notice(("For " ~ label ~ ": " if lines | length > 1 else "Broadcast: ") ~ p.said, p.level) }}
+{% endfor %}

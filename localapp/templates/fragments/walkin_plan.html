@@ -1,0 +1,106 @@
+{#- What follows from a sheet's boxes: who the interpreter is, which clinic, coverage, the patient's other bookings that
+    day, and what would be created. Drawn again by the server after every change to a box. The radio buttons here are
+    part of the page's form, so a choice made here is kept like a box. -#}
+{% set job = s.job or {} %}
+<div class="stack" data-state="{{ s.summary.state if s.summary else '' }}" data-check="{{ '1' if b.can_check and not b.kind and not job.number else '' }}" data-key="{{ [form.date, form.last, form.first, form.dob, form.medicaid, form.clinic, form.swap] | join('|') }}">
+  {% if b.who.options and (b.who.options | length > 1) %}
+  <section class="card pad">
+    <div class="card-head"><h2>Which interpreter?</h2><p class="sub">Boostlingo has more than one that fits "{{ b.interpreter }}"</p></div>
+    <div class="choices" role="radiogroup" aria-label="Interpreter">
+      {% for o in b.who.options %}<label class="choice"><input type="radio" name="interpreter_id" value="{{ o.id }}"{{ ' checked' if o.id == b.who.id }}> {{ o.name }}{% if o.speaks %} <span class="muted">· speaks it</span>{% endif %}</label>{% endfor %}
+    </div>
+  </section>
+  {% elif b.who.id %}<input type="hidden" name="interpreter_id" value="{{ b.who.id }}">{% endif %}
+  {% if b.language_id %}<input type="hidden" name="language_id" value="{{ b.language_id }}">{% endif %}
+
+  {% if b.clinic_choices %}
+  <section class="card pad">
+    <div class="card-head"><h2>Which clinic?</h2><p class="sub">More than one fits what the sheet says</p></div>
+    <div class="choices" role="radiogroup" aria-label="Clinic">
+      {% for c in b.clinic_choices %}<label class="choice"><input type="radio" name="clinic_pick" value="{{ c.code }}"> {{ c.name }}</label>{% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="card pad" id="w-coverage">
+    <div class="card-head"><h2>Coverage on the day of the visit</h2><p class="sub">HealthTrio, as of {{ b.read.date or "the visit's date" }}</p></div>
+    {% set cov = b.coverage %}
+    {% if cov %}
+    {% if b.coverage_doubt %}<p class="notice warn"><strong>Someone else?</strong> {{ b.coverage_doubt }}. Nothing is taken from this answer until the first name is HealthTrio's, or you choose the account below.</p>{% endif %}
+    <div class="coverage-box">
+      <p class="verdict">{% if cov.status == "active" %}Active{% elif cov.status == "expired" %}No eligibility{% else %}Not found{% endif %} on {{ b.read.date }} → {{ b.account_name }}{% if form.coverage_override %} (your choice){% endif %}</p>
+      <dl class="facts">
+        {% if b.clinic_name %}<dt>Plan asked for</dt><dd>{{ "Dental" if b.dental else "Medical" }}, for {{ b.clinic_name }}</dd>{% endif %}
+        <dt>Found by</dt><dd>{{ cov.how or "member ID" }}</dd>
+        {% if cov.first or cov.last %}<dt>Member</dt><dd>{{ cov.first }} {{ cov.last }}{% if cov.dob %}, born {{ cov.dob }}{% endif %}</dd>{% endif %}
+        {% if cov.others %}<dt>Also found</dt><dd>{% for o in cov.others %}{{ o.first }} {{ o.last }}{{ ", " if not loop.last }}{% endfor %}, with the same last name and birth date</dd>{% endif %}
+        {% if cov.member_id %}<dt>Member ID</dt><dd>{{ cov.member_id }}</dd>{% endif %}
+        {% if cov.plan %}<dt>Benefit plan</dt><dd>{{ cov.plan }}{% if cov.product %} ({{ cov.product }}){% endif %}{% if cov.start or cov.end %}, {{ cov.start or "?" }} to {{ cov.end or "open" }}{% endif %}</dd>{% endif %}
+      </dl>
+    </div>
+    {% elif b.kind %}
+    <p class="notice warn"><strong>Your choice.</strong> Booked on {{ b.account_name }} without HealthTrio's answer.</p>
+    {% elif b.can_check %}
+    <p class="notice"><strong>Not checked yet.</strong> It is looked up by itself when HealthTrio is signed in (see the top of the page), or press Check coverage.</p>
+    {% else %}
+    <p class="hint">Needs the date, the clinic, and the Medicaid ID or the last name with the birth date. The clinic says which plan is looked up: dental at a dental clinic, medical anywhere else.</p>
+    {% endif %}
+    <p class="ts-status" id="w-coverage-status" role="status" aria-live="polite"></p>
+    {% if not job.number %}
+    <div class="actions tight">
+      <button type="button" class="btn ghost small" data-do="coverage"{{ '' if b.can_check else ' disabled' }}>{{ "Check again" if cov else "Check coverage" }}</button>
+      <label class="tick" title="When the sheet's name is written the other way round: looks the first-name box up as the last name"><input type="checkbox" name="swap" value="1"{{ ' checked' if form.swap }}> Look up with the names swapped</label>
+      <button type="button" class="btn quiet small" data-do="copy" data-text="{{ form.last }} {{ b.dob }}" title="Last name and birth date, for searching in the HealthTrio window yourself">Copy for HealthTrio</button>
+    </div>
+    <div class="choices" role="radiogroup" aria-label="Account">
+      <label class="choice"><input type="radio" name="coverage_override" value=""{{ ' checked' if not form.coverage_override }}> Go by HealthTrio</label>
+      <label class="choice"><input type="radio" name="coverage_override" value="MCHD"{{ ' checked' if form.coverage_override == 'MCHD' }}> Book on Multco Health Division</label>
+      <label class="choice"><input type="radio" name="coverage_override" value="COA"{{ ' checked' if form.coverage_override == 'COA' }}> Book on CareOregon Networks</label>
+    </div>
+    {% endif %}
+  </section>
+
+  {% if b.same_day %}
+  <section class="card pad" id="w-same-day">
+    <div class="card-head"><h2>Already in Boostlingo that day</h2><p class="sub">This patient's other bookings on {{ b.read.date }}</p></div>
+    <div class="notice warn">
+      <p><strong>Check first.</strong> {{ b.same_day | length | plural("booking") }} that day {{ "is" if b.same_day | length == 1 else "are" }} for the same patient:</p>
+      <ul class="same-day">
+        {% for m in b.same_day %}
+        <li><strong>{{ m.time }} – {{ m.end_time }}</strong> · {{ m.status }} · {{ m.account }} · {{ m.language }}{% if m.assigned %} · {{ m.assigned | join(", ") }}{% endif %}<br>
+          <span class="muted">{{ m.subject }}</span> · <a href="{{ m.boostlingo_url }}" target="_blank" rel="noopener">{{ m.number }}</a></li>
+        {% endfor %}
+      </ul>
+    </div>
+    <div class="choices" role="radiogroup" aria-label="What to do with this sheet">
+      <label class="choice"><input type="radio" name="same_day" value="create"{{ ' checked' if b.same_day_choice == 'create' }}> A second visit: create it</label>
+      <label class="choice"><input type="radio" name="same_day" value="skip"{{ ' checked' if b.same_day_choice == 'skip' }}> The same visit: skip this sheet</label>
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="card pad" id="w-created">
+    <div class="card-head"><h2>What will be created</h2><p class="sub">Follows the boxes as you type</p></div>
+    {% if b.problems %}
+    <div class="notice warn"><p><strong>Held back.</strong> Not created until this is put right:</p><ul>{% for p in b.problems %}<li>{{ p }}</li>{% endfor %}</ul></div>
+    {% elif b.skip %}
+    <p class="notice"><strong>Skipped.</strong> You said the visit is already in Boostlingo. Remove the sheet from the list when you are done with it.</p>
+    {% else %}
+    <p class="notice ok"><strong>Ready.</strong> Nothing is missing.</p>
+    {% endif %}
+    {% if b.notes %}<div class="notice"><p><strong>Worth a look.</strong></p><ul>{% for n in b.notes %}<li>{{ n }}</li>{% endfor %}</ul></div>{% endif %}
+    <dl class="facts">
+      <dt>Account</dt><dd>{{ b.account_name or "Decided by coverage" }}</dd>
+      <dt>When</dt><dd>{% if b.start and b.end %}{{ b.read.date }} · {{ b.start }} – {{ b.end }} · {{ ('PT%dH%dM' | format(b.minutes // 60, b.minutes % 60)) | duration }}{% if b.visit_minutes and b.visit_minutes < b.minutes %}<br><span class="muted">The sheet says {{ b.start }} – {{ b.visit_end }} ({{ ('PT%dH%dM' | format(b.visit_minutes // 60, b.visit_minutes % 60)) | duration }}). A visit of 1 hr 15 min or less is booked for 1 hr 15 min.</span>{% endif %}{% else %}<span class="muted">Not known yet</span>{% endif %}</dd>
+      <dt>Service type</dt><dd>{% if b.service_name %}{{ b.service_name }}{% if b.fallback_name %}. {{ b.fallback_name }} if {{ b.who.name or "the interpreter" }} is not listed under {{ b.service_name }}.{% endif %}{% else %}<span class="muted">Decided by coverage</span>{% endif %}</dd>
+      <dt>Priority</dt><dd>{{ "Special, with your initials" if b.priority_bonus else "Regular" }}</dd>
+      <dt>Interpreter</dt><dd>{% if b.who.name %}{{ b.who.name }}, put on it directly. Nobody is invited.{% else %}<span class="muted">Not picked yet</span>{% endif %}</dd>
+      <dt>Subject</dt><dd>{{ b.subject or "—" }}</dd>
+      <dt>Description</dt><dd>{{ b.description }}</dd>
+      <dt>Where</dt><dd>{{ b.address or "—" }}</dd>
+      <dt>Consumer</dt><dd>{{ b.query.c_first if b.query else b.first }} {{ b.query.c_last if b.query else b.last }}{% if b.dob %} · {{ b.dob }}{% endif %}{% if b.mrn %} · MRN {{ b.mrn }}{% endif %}</dd>
+      <dt>The sheet</dt><dd>{% if b.file_name %}{{ b.file_name }}, as its signature{% else %}—{% endif %}</dd>
+      <dt>Tag</dt><dd>Verified Signature</dd>
+    </dl>
+  </section>
+</div>
